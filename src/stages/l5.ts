@@ -1,0 +1,152 @@
+/**
+ * L5 — present the plan and iterate on it.
+ *
+ * STUB. Renders the plan and lists what is still outstanding, then stops. There
+ * is no conversation yet: the real version is a main-agent loop that asks one
+ * rationed question at a time and records decisions. See src/prompts/l5-iterate.md.
+ *
+ * Output is plain ASCII terminal text. No emoji, no box drawing -- they break
+ * on Windows terminals.
+ */
+
+import type { Day, Gap, Leg, MatchResult, ProfileEntry, Question, StageResult, Trip } from '../types.js';
+import { isDayKey, legKey, metaKey, questionsPrefix } from '../store/keys.js';
+import type { TripStore } from '../store/store.js';
+import { readLegs } from './l2.js';
+
+const RECOMMENDATION_ORDER = ['buy_before', 'buy_en_route', 'rent', 'substitute', 'accept_risk'] as const;
+
+function rule(char = '-', width = 74): string {
+  return char.repeat(width);
+}
+
+function heading(text: string): string {
+  return `\n${text}\n${rule('=', text.length)}`;
+}
+
+export async function runL5(
+  store: TripStore,
+  tripId: string,
+  profile: ProfileEntry[],
+  match: MatchResult,
+): Promise<StageResult<string>> {
+  const trip = store.get<Trip>(metaKey(tripId))!;
+  const legs = readLegs(store, tripId);
+  const out: string[] = [];
+
+  out.push(heading(`${trip.name}`));
+  out.push(
+    `${trip.start_date}, ${trip.duration_days} days, ${legs.length} legs, pattern ${trip.pattern}`,
+  );
+  out.push(`Traveller: ski ${trip.traveller.ski_level_at_departure}; French ${trip.traveller.french_level_at_departure} toward ${trip.traveller.french_level_target}`);
+  out.push(`Work: ${trip.work.required_hours_local} local, ${trip.work.offset_hours}h offset, ${trip.work.work_legs.length} work legs`);
+
+  // --- legs -----------------------------------------------------------------
+  out.push(heading('Legs'));
+  for (const leg of legs) {
+    const supplied =
+      leg.equipment_provided_on_site.length > 0
+        ? `supplies ${leg.equipment_provided_on_site.join(', ')}`
+        : 'supplies nothing';
+    out.push(
+      `${leg.leg_id.padEnd(18)} ${leg.start_date}  ${String(leg.duration_days).padStart(2)}d  ` +
+        `${leg.climate_band.padEnd(19)} laundry ${leg.laundry_access.padEnd(10)} load ${leg.daily_load}`,
+    );
+    out.push(`${' '.repeat(18)} ${supplied}`);
+  }
+
+  // --- profile ---------------------------------------------------------------
+  out.push(heading('Attire profile'));
+  const byDay = new Map<string, ProfileEntry[]>();
+  for (const e of profile) {
+    const bucket = byDay.get(e.day_id) ?? [];
+    bucket.push(e);
+    byDay.set(e.day_id, bucket);
+  }
+  for (const leg of legs) {
+    const days = store
+      .keys(legKey(tripId, leg.leg_id))
+      .filter(isDayKey)
+      .map((k) => store.get<Day>(k)!)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    out.push(`\n  ${leg.leg_id} -- ${leg.location}`);
+    for (const day of days) {
+      const entries = byDay.get(day.day_id) ?? [];
+      out.push(`    ${day.date}  ${day.activity_type.join(' + ')}`);
+      for (const e of entries) {
+        const conf = e.confidence < 0.5 ? '  [low confidence]' : '';
+        out.push(`      ${e.necessity.padEnd(12)} ${e.capability_needed}${conf}`);
+      }
+    }
+  }
+
+  // --- requirements ----------------------------------------------------------
+  out.push(heading('Quantities'));
+  out.push('Every quantity carries its basis. stated-default is low confidence by definition.');
+  for (const r of match.requirements) {
+    const run = r.longest_dry_run_days ? `, longest laundry-free run ${r.longest_dry_run_days}d` : '';
+    const low = r.basis === 'stated-default' || r.confidence < 0.5 ? '  [low confidence]' : '';
+    out.push(`  ${String(r.qty_required).padStart(2)} x ${(r.slot_role ?? r.item_id ?? '?').padEnd(42)} basis ${r.basis}${run}${low}`);
+  }
+
+  // --- gaps ------------------------------------------------------------------
+  out.push(heading('Gaps'));
+  out.push('buy_before first, because it is the only group with a deadline.');
+  const grouped = new Map<string, Gap[]>();
+  for (const g of match.gaps) {
+    const bucket = grouped.get(g.recommendation) ?? [];
+    bucket.push(g);
+    grouped.set(g.recommendation, bucket);
+  }
+  for (const rec of RECOMMENDATION_ORDER) {
+    const items = grouped.get(rec);
+    if (!items || items.length === 0) continue;
+    out.push(`\n  ${rec}`);
+    for (const g of items) {
+      const where = g.sourcing_window ? `  (buy on leg: ${g.sourcing_window})` : '';
+      out.push(`    ${g.capability_needed}${where}`);
+      out.push(`      ${g.reasoning}`);
+    }
+  }
+
+  // --- weight ----------------------------------------------------------------
+  out.push(heading('Weight'));
+  const w = match.weight;
+  out.push(`  carried            ${w.carried_grams} g`);
+  out.push(`  peak daily carry   ${w.peak_daily_carry_grams} g  on ${w.peak_daily_carry_day}`);
+  out.push(`  capacity           ${w.capacity_grams} g`);
+  out.push(
+    w.over_capacity_grams > 0
+      ? `  OVER CAPACITY by ${w.over_capacity_grams} g. Stated, not silently trimmed.`
+      : `  within capacity by ${w.capacity_grams - w.carried_grams} g`,
+  );
+
+  // --- outstanding -----------------------------------------------------------
+  const questions = store
+    .keys(questionsPrefix(tripId))
+    .map((k) => store.get<Question>(k)!);
+  if (questions.length > 0) {
+    out.push(heading('Outstanding questions'));
+    out.push('Recorded so they are not re-asked. The real L5 asks these one at a time.');
+    for (const q of questions) {
+      out.push(`  [${q.status}] ${q.asked ?? (q as any).question}`);
+    }
+  }
+
+  if (trip.scopeFlags.length > 0) {
+    out.push(heading('Scope flags'));
+    for (const f of trip.scopeFlags) {
+      out.push(`  ${f.capability}: ${f.reason}`);
+      out.push(`    ${f.recommendation}`);
+    }
+  }
+
+  out.push('');
+  out.push(rule());
+  out.push('STUB RUN. Every stage returned hardcoded data. No research was done,');
+  out.push('no quantity was computed, and no wardrobe was matched. See RUN-NOTES.md.');
+  out.push(rule());
+
+  const report = out.join('\n');
+  return { stage: 'L5', stubbed: true, keysWritten: [], output: report };
+}

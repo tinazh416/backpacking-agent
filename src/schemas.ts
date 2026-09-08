@@ -1,0 +1,203 @@
+/**
+ * Zod schemas for every model-produced payload.
+ *
+ * Shape only. Anything needing knowledge of the itinerary — day coverage, date
+ * alignment, whether a finding contradicts what L1 declared — is a handler
+ * check against the store, not a schema rule. See src/tools/.
+ *
+ * If a prompt's output contract changes, this file changes in the same commit.
+ */
+
+import { z } from 'zod';
+import {
+  ACTIVITY_TYPES,
+  BASES,
+  CARRY_MODES,
+  CLIMATE_BANDS,
+  CRITICALITY,
+  DAILY_LOADS,
+  ELEVATION_BANDS,
+  EXPOSURES,
+  LAUNDRY_ACCESS,
+  LOCAL_AVAILABILITY,
+  NECESSITY,
+  PATTERNS,
+  RECOMMENDATIONS,
+  RESEARCH_SOURCES,
+} from './types.js';
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be an ISO date, YYYY-MM-DD');
+
+const confidence = z.number().min(0).max(1);
+
+export const scopeFlagSchema = z.object({
+  capability: z.string().min(1),
+  reason: z.string().min(1),
+  recommendation: z.string().min(1),
+});
+
+export const travellerSchema = z.object({
+  nationality: z.string().min(1),
+  residence: z.string().min(1),
+  plug_standard_home: z.string().min(1),
+  ski_level_at_departure: z.string().optional(),
+  ski_level_target: z.string().optional(),
+  french_level_at_departure: z.string().optional(),
+  french_level_target: z.string().optional(),
+});
+
+export const workSchema = z.object({
+  mode: z.enum(['remote', 'onsite', 'none']),
+  home_timezone: z.string(),
+  trip_timezone: z.string(),
+  offset_hours: z.number(),
+  required_hours_local: z.string(),
+  work_legs: z.array(z.string()),
+  video_calls: z.boolean(),
+  days_off: z.array(isoDate),
+  hard_requirements: z.array(z.string()),
+});
+
+export const entrySchema = z.object({
+  regime: z.string(),
+  allowance: z.string(),
+  days_used_this_trip: z.number().int().nonnegative(),
+  visa_required: z.boolean(),
+  passport_validity_required: z.string(),
+  authorisations: z.array(
+    z.object({ name: z.string(), status: z.string(), note: z.string().optional() }),
+  ),
+});
+
+export const tripSchema = z.object({
+  trip_id: z.string().min(1),
+  name: z.string().min(1),
+  start_date: isoDate,
+  duration_days: z.number().int().positive(),
+  party_size: z.number().int().positive(),
+  bag_capacity_grams: z.number().int().positive(),
+  pattern: z.enum(PATTERNS),
+  laundry_preference: z.string(),
+  rental_openness: z.string(),
+  traveller: travellerSchema,
+  work: workSchema,
+  entry: entrySchema,
+  scopeFlags: z.array(scopeFlagSchema),
+});
+
+export const legSchema = z.object({
+  leg_id: z.string().min(1),
+  trip_id: z.string().min(1),
+  location: z.string().min(1),
+  start_date: isoDate,
+  duration_days: z.number().int().positive(),
+  role: z.string(),
+  accommodation: z.string(),
+  climate_band: z.enum(CLIMATE_BANDS),
+  laundry_access: z.enum(LAUNDRY_ACCESS),
+  carry_mode: z.enum(CARRY_MODES),
+  equipment_provided_on_site: z.array(z.string()),
+  daily_load: z.enum(DAILY_LOADS),
+});
+
+export const daySchema = z.object({
+  day_id: z.string().min(1),
+  leg_id: z.string().min(1),
+  date: isoDate,
+  // A list, never one value. A weekday on a study leg is study + city, often
+  // with social_evening; collapsing it drops requirements users notice.
+  activity_type: z.array(z.enum(ACTIVITY_TYPES)).min(1, 'activity_type must have at least one value'),
+  elevation_band: z.enum(ELEVATION_BANDS),
+  exposure: z.enum(EXPOSURES),
+  notes: z.string().optional(),
+});
+
+export const itinerarySchema = z.object({
+  trip: tripSchema,
+  legs: z.array(legSchema).min(1),
+  days: z.array(daySchema).min(1),
+});
+
+export const researchFindingSchema = z.object({
+  leg_id: z.string().min(1),
+  day_id: z.string().nullable(),
+  topic: z.string().min(1),
+  finding: z.string().min(1),
+  source: z.enum(RESEARCH_SOURCES),
+  as_of: isoDate,
+  confidence,
+  provenance: z.string().min(1),
+  conflicts_with: z.array(z.string()).optional(),
+});
+
+export const researchBatchSchema = z.object({
+  leg_id: z.string().min(1),
+  topic: z.string().min(1),
+  as_of: isoDate,
+  findings: z.array(researchFindingSchema).min(1),
+});
+
+export const profileEntrySchema = z.object({
+  day_id: z.string().min(1),
+  capability_needed: z.string().min(1),
+  necessity: z.enum(NECESSITY),
+  rationale: z.string().min(1),
+  confidence,
+});
+
+export const profileSchema = z.object({
+  entries: z.array(profileEntrySchema).min(1),
+});
+
+export const requirementSchema = z.object({
+  trip_id: z.string().min(1),
+  slot_role: z.string().optional(),
+  item_id: z.string().optional(),
+  qty_required: z.number().int().positive(),
+  basis: z.enum(BASES),
+  longest_dry_run_days: z.number().int().positive().optional(),
+  rationale: z.string().min(1),
+  confidence,
+});
+
+export const gapSchema = z.object({
+  trip_id: z.string().min(1),
+  capability_needed: z.string().min(1),
+  recommendation: z.enum(RECOMMENDATIONS),
+  reasoning: z.string().min(1),
+  sourcing_window: z.string().optional(),
+});
+
+export const itemSchema = z.object({
+  item_id: z.string().min(1),
+  name: z.string().min(1),
+  category: z.string().min(1),
+  weight_grams: z.number().nonnegative(),
+  consumable: z.boolean().optional(),
+  wash_before_reuse: z.boolean().optional(),
+  criticality: z.enum(CRITICALITY),
+  owned: z.boolean().optional(),
+  quantity_owned: z.number().int().nonnegative(),
+  replaceable_locally: z.enum(LOCAL_AVAILABILITY),
+  rentable_locally: z.enum(LOCAL_AVAILABILITY).optional(),
+  contingency: z.boolean().optional(),
+  condition_note: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+export const wardrobeSchema = z.object({
+  _note: z.string().optional(),
+  items: z.array(itemSchema).min(1),
+});
+
+export const askUserSchema = z.object({
+  question_id: z.string().min(1),
+  // One at a time. Never batched.
+  question: z.string().min(1),
+  finding: z.string().min(1, 'lead with the finding, then the question'),
+  what_it_changes: z.string().min(1, 'show the user what their answer will change'),
+  options: z.array(z.string()).optional(),
+  deferrable: z.boolean().default(true),
+});
