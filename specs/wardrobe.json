@@ -1,0 +1,392 @@
+{
+  "_note": "Wardrobe / gear inventory. Capacity lives on the trip, not here. weight_grams are estimates. replaceable_locally drives buy_before vs buy_en_route.",
+  "items": [
+    {
+      "item_id": "tshirt-cotton",
+      "name": "Cotton t-shirt",
+      "category": "tops",
+      "weight_grams": 150,
+      "quantity_owned": 5,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "tshirt-merino",
+      "name": "Merino t-shirt",
+      "category": "tops",
+      "weight_grams": 140,
+      "quantity_owned": 2,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "shirt-button",
+      "name": "Button-down shirt",
+      "category": "tops",
+      "weight_grams": 220,
+      "quantity_owned": 2,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "longsleeve",
+      "name": "Long-sleeve top",
+      "category": "tops",
+      "weight_grams": 200,
+      "quantity_owned": 2,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "tank",
+      "name": "Tank top",
+      "category": "tops",
+      "weight_grams": 110,
+      "quantity_owned": 2,
+      "criticality": "C",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "jeans",
+      "name": "Jeans",
+      "category": "bottoms",
+      "weight_grams": 600,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "trousers-travel",
+      "name": "Travel trousers",
+      "category": "bottoms",
+      "weight_grams": 340,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "shorts",
+      "name": "Shorts",
+      "category": "bottoms",
+      "weight_grams": 200,
+      "quantity_owned": 2,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "leggings",
+      "name": "Leggings",
+      "category": "bottoms",
+      "weight_grams": 180,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "dress-casual",
+      "name": "Casual dress",
+      "category": "bottoms",
+      "weight_grams": 250,
+      "quantity_owned": 1,
+      "criticality": "C",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "fleece",
+      "name": "Fleece mid-layer",
+      "category": "outerwear",
+      "weight_grams": 380,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "rain-shell",
+      "name": "Rain shell",
+      "category": "outerwear",
+      "weight_grams": 320,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard",
+      "contingency": true
+    },
+    {
+      "item_id": "puffy",
+      "name": "Packable down jacket",
+      "category": "outerwear",
+      "weight_grams": 400,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "scarf",
+      "name": "Scarf",
+      "category": "outerwear",
+      "weight_grams": 120,
+      "quantity_owned": 1,
+      "criticality": "C",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "shoes-walking",
+      "name": "Walking shoes",
+      "category": "footwear",
+      "weight_grams": 750,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "sandals",
+      "name": "Sandals",
+      "category": "footwear",
+      "weight_grams": 300,
+      "quantity_owned": 1,
+      "criticality": "C",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "socks",
+      "name": "Socks",
+      "category": "footwear",
+      "weight_grams": 50,
+      "quantity_owned": 6,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "underwear",
+      "name": "Underwear",
+      "category": "footwear",
+      "weight_grams": 30,
+      "quantity_owned": 7,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "toiletry-kit",
+      "name": "Toiletry kit",
+      "category": "toiletries",
+      "weight_grams": 600,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "medication",
+      "name": "Prescription medication",
+      "category": "toiletries",
+      "weight_grams": 80,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "no",
+      "contingency": true
+    },
+    {
+      "item_id": "first-aid",
+      "name": "Small first aid kit",
+      "category": "toiletries",
+      "weight_grams": 150,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy",
+      "contingency": true
+    },
+    {
+      "item_id": "sunscreen",
+      "name": "Sunscreen",
+      "category": "toiletries",
+      "weight_grams": 100,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "laptop",
+      "name": "Laptop and charger",
+      "category": "electronics",
+      "weight_grams": 1600,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "phone-charger",
+      "name": "Phone charger",
+      "category": "electronics",
+      "weight_grams": 90,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "powerbank",
+      "name": "Power bank",
+      "category": "electronics",
+      "weight_grams": 220,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "adapter",
+      "name": "Plug adapter",
+      "category": "electronics",
+      "weight_grams": 60,
+      "quantity_owned": 0,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "headphones",
+      "name": "Headphones",
+      "category": "electronics",
+      "weight_grams": 200,
+      "quantity_owned": 1,
+      "criticality": "C",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "passport",
+      "name": "Passport and documents",
+      "category": "documents",
+      "weight_grams": 100,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "no",
+      "contingency": false
+    },
+    {
+      "item_id": "daypack",
+      "name": "Packable daypack",
+      "category": "gear",
+      "weight_grams": 200,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "packing-cubes",
+      "name": "Packing cubes",
+      "category": "gear",
+      "weight_grams": 150,
+      "quantity_owned": 1,
+      "criticality": "C",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "baselayer-top",
+      "name": "Merino base layer top",
+      "category": "tops",
+      "weight_grams": 180,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "baselayer-bottom",
+      "name": "Merino base layer bottoms",
+      "category": "bottoms",
+      "weight_grams": 170,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": true,
+      "replaceable_locally": "hard"
+    },
+    {
+      "item_id": "hat-warm",
+      "name": "Warm hat",
+      "category": "outerwear",
+      "weight_grams": 70,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "gloves-liner",
+      "name": "Liner gloves",
+      "category": "outerwear",
+      "weight_grams": 50,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "rain-trousers",
+      "name": "Waterproof trousers",
+      "category": "bottoms",
+      "weight_grams": 280,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard",
+      "contingency": true
+    },
+    {
+      "item_id": "boots-hiking",
+      "name": "Hiking boots (non-technical sole)",
+      "category": "footwear",
+      "weight_grams": 1100,
+      "quantity_owned": 1,
+      "criticality": "A",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard",
+      "condition_note": "Not crampon-compatible"
+    },
+    {
+      "item_id": "sunglasses",
+      "name": "Sunglasses",
+      "category": "gear",
+      "weight_grams": 30,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "easy"
+    },
+    {
+      "item_id": "blazer",
+      "name": "Packable blazer",
+      "category": "tops",
+      "weight_grams": 450,
+      "quantity_owned": 1,
+      "criticality": "B",
+      "wash_before_reuse": false,
+      "replaceable_locally": "hard",
+      "notes": "For professional settings"
+    }
+  ]
+}

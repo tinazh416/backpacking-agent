@@ -1,0 +1,443 @@
+# Travel Packing Agent — v1.1 Specification
+
+**Supersedes `spec-v1.md`.** Same architecture, same rules, same model-vs-code split. What changed is everything trip-shaped: vocabularies, the data model, the acceptance fixture.
+
+**Scope unchanged.** Forward flow only. Everything requiring trip history still lives in `spec-v2.md`.
+
+**Why this revision exists.** v1's vocabularies were drawn from five logged trips. Running a sixth — six weeks in France, study and remote work and learning to ski — surfaced four gaps in the data model, one of which produces a *wrong* answer rather than a missing one. This document folds that trip in and re-derives every vocabulary against all six.
+
+---
+
+## 1. Problem
+
+Packing for long-stay travel is a forecasting problem under a hard capacity constraint, and nobody treats it as one. You pack a single bag for weeks or months across multiple climates, guess at quantities, and find out you were wrong once you're there.
+
+Planning a multi-country trip means researching climates, laundry availability, what's cheap to buy locally and what's hard to find — then guessing. Nothing connects what the trip demands to what you already own.
+
+Existing packing lists are static templates keyed to trip length. They don't know your wardrobe, your route, or your context.
+
+## 2. What "backpacking" means here
+
+Living out of one bag for weeks or months — actually living somewhere, not visiting. Meeting people, learning the language, studying or working. Hiking or skiing is sometimes part of it, but it's not the point.
+
+This reading changes the requirements:
+
+- **Duration decouples quantity from trip length.** Three months doesn't need three months of clothing. It needs enough to reach the next laundry.
+- **A base usually exists.** Study, work, or a long stay means somewhere to leave things. Some trips have one hub; some have a sequence of them.
+- **Social and professional contexts create requirements.** Classes, language exchanges, business settings, a family Christmas — each carries a dress norm. Something presentable is a requirement, not a luxury.
+- **Daily load differs from trip load.** A study leg carries a laptop every day; a tourist leg doesn't. An item can be carried for the whole trip and used on a third of it.
+- **Climate varies within one trip.** Multi-country stays cross climate bands under a single capacity ceiling.
+- **Remote work is a first-class input, not a note.** *(new in v1.1)* A timezone offset determines which hours are free, which determines whether evenings exist at all. It creates hard accommodation requirements — a desk, call-grade connectivity, power for an eight-hour block — and a distinct dress requirement that a full presentable outfit does not satisfy more cheaply.
+- **Some legs supply equipment.** *(new in v1.1)* An all-inclusive sports centre, a guided outfitter, or a rental package issues gear on arrival and reclaims it on departure. Unrecorded, this is the single largest source of false requirements in the system.
+
+## 3. Users
+
+**Primary:** a long-stay traveller taking multi-week or multi-month trips across several countries with a single carried bag, usually with a study, work, or language component and one or more fixed bases.
+
+**Secondary:** the same traveller on a leg where the constraint tightens sharply — a self-supported hiking leg, or an instructed sports week — nested inside a longer trip.
+
+**Not a user in v1:** short single-destination trips, checked-luggage travel where capacity isn't binding, and first-time travellers with no inventory to net against.
+
+## 4. Goals and success measures
+
+| Goal | Success measure |
+|---|---|
+| Surface gaps before departure | Gaps identified pre-trip vs. discovered mid-trip and bought at a markup |
+| Right-size quantities | Washable item counts derive from laundry cycle, not trip length |
+| Correct sourcing decisions | Hard-to-replace items flagged buy-before; easily available flagged buy-en-route |
+| Avoid false requirements | Capabilities supplied on-site never appear as gaps |
+
+Baselines for weight-carried measures are pending — they require one logged trip. Recorded as outstanding rather than estimated.
+
+## 5. User flow
+
+**Inputs**
+1. Trip description — countries, dates, duration, legs, accommodation, planned activities, work commitments.
+2. Wardrobe inventory — what's owned, with weights where known.
+
+**Processing**
+3. Research the route: climate by country and month, laundry availability, what's cheap or hard to buy locally, dress norms, plug standards, entry requirements.
+4. Derive requirements per leg, net of anything supplied on-site.
+5. Reconcile requirements against inventory — covered, missing, or inadequate.
+6. Inquire where research is ambiguous or intent is unclear.
+
+**Outputs**
+7. Packing list with quantities, sized to replenishment cycle rather than trip length.
+8. Gap list split into buy before, buy en route, rent, substitute, accept risk, with reasoning.
+
+## 6. Domain mapping
+
+The closest single analogue is **configure-to-order**. Every trip is a different configuration drawn from the same item master, assembled against a hard constraint, with a delivery date that cannot move. The packing list is the BOM for that configuration.
+
+### Planning
+
+| What the system does | Supply chain function | Plain terms |
+|---|---|---|
+| Reads trip route and duration | Demand signal | The trip creates the need |
+| Researches destination requirements | Demand sensing | Establishing real demand rather than assuming |
+| Produces a packing list for a trip | BOM for a configuration | The parts list for this specific build |
+| Different list per trip from one wardrobe | Configure-to-order | Same item master, different configuration each time |
+| Legs with different requirements | Multi-level BOM | Sub-assemblies within the build |
+| Subtracts owned from required | Net requirements calculation (MRP) | Need minus have equals gap |
+| Subtracts supplied-on-site from required | Consignment / vendor-supplied material | Don't order what the supplier brings |
+| Ranks items A / B / C | ABC classification | Prioritised by consequence of shortfall |
+| Departure date is fixed | Commit date | The date that cannot move |
+
+### Procurement
+
+| What the system does | Supply chain function | Plain terms |
+|---|---|---|
+| Buy before vs. buy en route | Sourcing strategy | Where and when to acquire |
+| Buy-before items must arrive pre-departure | Commit date and lead time | Order by this date or ship short |
+| Buy en route at point of need | Hold no stock you can acquire on demand | Don't carry what you can get there |
+| Flags items hard to find abroad | Single-source risk / long lead time | Commit early or go without |
+| Rent over buy for single-use gear | Make-vs-buy | Own it or rent it |
+| Identifies the cheapest sourcing window on route | Buying-window / price-break timing | One leg is materially cheaper than the rest |
+| Substitute or accept-risk options | Alternate sourcing / risk acceptance | Not every gap gets filled |
+| Flags a guide service as an option | Buy the service, not the goods | Outsourcing the capability |
+
+### Inventory management
+
+| What the system does | Supply chain function | Plain terms |
+|---|---|---|
+| Wardrobe file as the item master | Item master / on-hand inventory | What you have and what it weighs |
+| Never cuts contingency items | Safety stock policy | Buffer held against what might not happen |
+| Sizes contingency to researched conditions | Safety stock sizing | More buffer where the risk is higher |
+| Distinguishes contingency non-use from excess | Safety stock exclusion | An unused rain shell is not excess |
+| Ranks items A / B / C | Inventory segmentation | Stocking policy differs by tier |
+| Flags requirements derived from defaults | Master data quality | Marks what it guessed rather than knew |
+| Tracks owned vs. missing | Stock position | On-hand vs. required |
+
+**Safety stock exclusion is the rule most likely to be got wrong.** Treating unused buffer as excess optimises away exactly the protection you were holding. The contingency carve-out in §10 exists to prevent it.
+
+### Logistics
+
+| What the system does | Supply chain function | Plain terms |
+|---|---|---|
+| Bag weight ceiling | Capacity constraint | A hard limit |
+| Base with side trips | Multi-echelon distribution | Central stock, forward positions |
+| Sequential bases with no hub | Serial single-echelon | Everything moves with you, one stop at a time |
+| Distinguishes carried from used-daily | Cycle stock vs. dead-weight carry | Carried 42 days, used 15 |
+| Never cuts contingency items | Safety stock policy | Buffer against what might not happen |
+
+Capacity is respected in v1 but not optimised against — that sits in v2.
+
+## 7. Architecture
+
+Unchanged from v1. Five layers. Not five subagents — three of them are cheaper and more reliable as plain code or conversation.
+
+| Layer | What it does | Mechanism | Why |
+|---|---|---|---|
+| **L1** | Plain-text trip description → legs and days | Single constrained call with a JSON schema, in the main agent | Extraction, not research. Laundry and rental preferences are an elicitation turn, not a subagent |
+| **L2.0** | Research attire requirements per day | Parallel `query()`, one per leg | Web-heavy, parallel, pollutes context |
+| **L2.1** | Research logistics — laundry, bag storage, rental, specialist gear, what each leg supplies | Parallel `query()`, parallel with 2.0 | Different tool set and sources |
+| **L3** | Generate a day-by-day attire profile from research alone | Main agent synthesis, strict output schema | Needs both 2.0 and 2.1 in one context |
+| **L4** | Map the user's actual wardrobe onto the profile | Deterministic code | A constraint-satisfaction join over a gear table. Model only for leftovers |
+| **L5** | Iterate with the user on gaps, cost, and concerns | Main agent conversation | Not an agent at all |
+
+### Fan out at leg level, not day level
+
+One research call per leg, returning a **day-indexed array**. Per-day subagents multiply cost five to seven times for no gain, and weather sources are regional anyway. The leg is the parallelisation unit; the day is the output unit.
+
+This preserves day resolution where it matters — a valley class day and a 2,300m treeless piste day in the same week need different answers.
+
+### State is more important than the agents
+
+Persist trip state after each layer. Without it, every L5 question — "what if I skip the rental?" — re-runs L2 research. With it, iteration costs cents.
+
+**A model call only returns its final message to the caller.** Have it write structured output through a tool and return a pointer, or the detail is lost.
+
+**This is why L2 is parallel `query()` rather than subagents.** A `query()` with scoped MCP tools writes findings into the store directly, so nothing has to be serialised out and pointed at. It also gives per-leg retry, a per-leg budget, and a call count known before the run.
+
+### Research regime
+
+Every research record carries three fields:
+
+| Field | Why L3 needs it |
+|---|---|
+| `source`: climatology \| forecast | Changes how much margin the profile carries |
+| `as_of` date | Tells L5 when the plan is stale |
+| `confidence` per day | Drives how many optional layers to recommend |
+
+A climatology-based profile recommends wider optionality. A five-day forecast can commit. Same code path, different output posture.
+
+**Refresh path:** near departure, re-run L2 only against existing trip state. L3–L5 recompute off fresh research without re-parsing or re-asking anything.
+
+### What L1 must capture
+
+For per-day variance to be researchable, each day needs **activity type, elevation band, and exposure**. Each leg needs **what it supplies and whether the laptop travels that day**. Without these, L2.0 smears each leg into an average and L3 generates requirements for equipment the leg already provides.
+
+## 8. Agent capabilities
+
+Unchanged from v1. The agency lives in two places.
+
+**Inside L2.** Each research call decides what to query, how to follow up on a surprising finding, and when it has enough.
+
+**Inside L5.** Iteration with the user is genuinely open-ended.
+
+**L1, L3, and L4 are deterministic by design.** Extraction, synthesis against a schema, and a constraint-satisfaction join are all things code does more reliably than a model. Being able to say which parts of the system aren't agentic, and why, is a stronger position than claiming everything is.
+
+**Observe** — L2 retrieves one research slice at a time; L5 receives user answers.
+**Orient** — L2 classifies findings by confidence and regime; L3 weighs them against criticality tiers.
+**Inquire** — L1 elicits laundry, rental, and work preferences; L5 asks about ambiguous gaps. Rationed, one at a time.
+**Resolve** — L5 closes an open question with a decision and reasoning, recorded so it isn't re-litigated.
+**Optimize** — L3 and L4 produce the best profile available under the capacity ceiling. Full constrained optimisation deferred to v2.
+**Act** — writes findings, profile, and gaps to trip state.
+
+**Stop conditions:** research complete per leg, question budget spent, or profile satisfies the capacity constraint.
+
+### Parallelism
+
+L2.0 and L2.1 run in parallel, and each fans out across legs simultaneously. Within a call, independent queries go in one batch.
+
+**Rule:** if two calls don't depend on each other's results, issue them together.
+
+**Must stay sequential:** L3 waits for both L2 branches. A follow-up prompted by a surprising finding can't be batched with the query that surprised it. `ask_user` is always one at a time.
+
+**Partial failure:** proceed with what returned, log what didn't.
+
+**Spawn control:** subagent depth 0 (L5 excepted), plus a concurrency limit and a budget cap.
+
+## 9. Data model
+
+Persisted as trip state after each layer. Keyed `trip#leg#day`.
+
+**Item** — `item_id`, `name`, `category`, `weight_grams`, `consumable`, `wash_before_reuse`, `criticality` (A/B/C), `owned`, `quantity_owned`, `replaceable_locally` (easy/hard/no), `rentable_locally` (easy/hard/no) *(new)*, `contingency`
+
+`replaceable_locally` and `rentable_locally` are separate facts. A helmet in Val Thorens is expensive to buy and trivial to rent. §6 lists `rent` as a sourcing disposition, but v1's item record could only express buyability — so the rule could never fire from the data.
+
+**Trip** — `trip_id`, `name`, `start_date`, `duration_days`, `party_size`, `bag_capacity_grams`, `pattern`, `laundry_preference`, `rental_openness`, `traveller` *(new)*, `work` *(new)*, `entry` *(new)*
+
+**`pattern` enum.** Derived from six trips.
+
+| Value | Evidence | What it drives |
+|---|---|---|
+| `hub_and_spoke` | Argentina, Europe exchange, Spain-Munich | One base holds full inventory; side trips carry a subset. Multi-echelon allocation |
+| `continuous_movement` | Brazil | No base. Everything carried, every day. Single echelon |
+| `sequential_bases` | France | A chain of bases, each holding everything, no central hub. Peak carried weight occurs on transfer days, not departure |
+| `standalone` | Acatenango | One short self-supported push, often outfitter-supplied |
+
+`sequential_bases` is new in v1.1 and is not a synonym for either of the others. There is no hub to leave things at, but there is also no daily carry — the bag sits still for a week, then moves. That distinction is what tells L4 where peak carried weight actually falls.
+
+**`traveller` block** *(new)* — `nationality`, `residence`, `plug_standard_home`, plus any skill levels relevant to the trip (`ski_level_at_departure`, `french_level_at_departure`, and their targets).
+
+Skill level is a requirements input, not biography. A beginner skier falls repeatedly and stands still during instruction, so the same day at the same temperature demands a warmer and more waterproof kit than it does for a competent skier. Without this field, L3 derives from weather alone and under-specifies.
+
+**`work` block** *(new)* — `mode`, `home_timezone`, `trip_timezone`, `offset_hours`, `required_hours_local`, `work_legs`, `video_calls`, `days_off`, `hard_requirements`
+
+`required_hours_local` is the field that does the work. A seven-hour offset means the working block runs 16:00 to midnight, which deletes evenings, forces all work to happen at the accommodation, and creates a video-call dress requirement covering the upper body only. None of that is derivable from "works remotely."
+
+**`entry` block** *(new)* — `regime`, `allowance`, `days_used_this_trip`, `visa_required`, `passport_validity_required`, plus any pre-travel authorisations and their status
+
+Documents are `criticality: A`, `replaceable_locally: "no"`, and pack-position-relevant — reachable at a border without opening the main bag. v1 had `passport` in the wardrobe file and nothing that reasoned about it.
+
+**Leg** — `leg_id`, `trip_id`, `location`, `start_date`, `duration_days`, `role`, `accommodation`, `climate_band`, `laundry_access` (frequent/occasional/possible/none), `carry_mode` (base/subset_from_base/all_carried), `equipment_provided_on_site` *(new)*, `daily_load` *(new)*
+
+`possible` is a distinct value, not a synonym for `occasional`: an Airbnb that might have a machine is a different planning input from a hostel that charges for one. Sizing treats it as `none` until L2.1 confirms.
+
+**`equipment_provided_on_site`** is a list of capabilities the leg supplies and reclaims — skis, boots, poles, lift pass, meals, tents, sleeping bags. **L3 must subtract this before generating capability needs.** This is the change that fixes a wrong answer rather than a missing one: without it, a three-week all-inclusive ski trip generates a ski capability across 21 days, L4 finds nothing in the wardrobe, and the gap list recommends buying skis for a trip that includes them. The Acatenango entry in the trip history has the same problem in reverse — `[CONFIRM what was supplied]` is exactly this field, unnamed.
+
+**`daily_load`** is one of `laptop_daily`, `daypack_only`, `full_pack`, `none`. §2 has always said daily load differs from trip load; nothing in v1's model recorded it. A laptop carried 42 days and used on 15 sizes the daypack from the wrong weeks in both directions.
+
+**Day** — `day_id`, `leg_id`, `date`, `activity_type`, `elevation_band`, `exposure`, `notes`
+
+**`activity_type` enum.** Derived from six trips. Multiple values per day are expected — a weekday during an MBA exchange is `study` plus `city`, and often `social_evening`.
+
+| Value | Evidence | What it drives |
+|---|---|---|
+| `study` | Argentina, Europe, Spain, France | Laptop and notebook daily, smart-casual norm, indoor/outdoor swing |
+| `professional` | Argentina, Europe, France | A presentable outfit. The norm you cannot improvise abroad |
+| `professional_remote` *(new)* | France | Video calls. Presentable from the chest up only — a materially cheaper requirement than `professional`, and worn far more often |
+| `language_exchange` | Argentina, Europe, Spain | Evening social setting. Presentable, not travel wear |
+| `social_evening` | Brazil, Argentina, Europe, Spain, France | Going out. The most common reason people wish they'd packed one more thing |
+| `city` | All six | Walking distance, variable weather, blending into local dress |
+| `beach` | Brazil, Spain | Swimwear, quick-dry, sun exposure |
+| `day_hike` | Brazil, Mount Baker | Trail shoes and daypack |
+| `multiday_hike` | Argentina (Patagonia) | Full self-supported kit. Tightest constraint |
+| `altitude_ascent` | Acatenango, Mount Baker | Wide temperature range within 24 hours, cold overnight, dust |
+| `ski_resort_day` *(new)* | France | Lift-served, no approach sweat, no pack, high wind exposure, high UV on snow, waterproof shell mandatory |
+| `ski_resort_day_beginner` *(new)* | France | As above plus: repeated falls into snow, long stationary periods in instruction and lift queues. Needs warmer layering and more genuinely waterproof gloves than the same day demands of a competent skier |
+| `day_tour` | Argentina (Mendoza) | Smart-casual daytime, sun, moderate walking |
+| `transit` | All six | Cabin bag limits, layering for planes, documents accessible |
+
+**`professional`, `professional_remote` and `social_evening` are the values a terrain-based model has no concept of.** They cannot be derived from weather and cannot reliably be improvised locally in the right size or style. Splitting `professional_remote` out is not pedantry: fifteen video-call days and two Christmas dinners are different requirements, and testing whether one garment satisfies both is L4's job, not a foregone conclusion.
+
+**The two ski values are separate for the same reason.** The difference between them is skill level, not terrain, and it changes the answer. Collapsing them loses the only case in the model where the traveller's competence — rather than the conditions — drives the requirement.
+
+**`climate_band` enum.** Derived from six trips. Evidence strength varies enormously and the enum records it, because a rule learned from one leg is not a rule.
+
+| Value | Legs | Trips | Strength |
+|---|---|---|---|
+| `temperate` | São Paulo, Buenos Aires, Uruguay | 2 | Supports a rule |
+| `cool_wet` | UK, Netherlands, Denmark, Annecy | 2 | Supports a rule |
+| `continental` | Czech, Austria, Munich | 2 | Supports a rule |
+| `hot_dry` | Madrid, Sevilla | 1 | Weak |
+| `hot_humid` | Rio | 1 | Weak |
+| `temperate_highland` | Minas Gerais | 1 | Weak |
+| `dry_continental` | Mendoza | 1 | Weak |
+| `mediterranean` | Barcelona | 1 | Weak |
+| `cold_wet_windy` | Torres del Paine | 1 | Weak |
+| `cold_altitude` | Acatenango | 1 | Weak |
+| `alpine_winter_low` *(new)* | Chamonix | 1 | Weak — no evidence yet |
+| `alpine_winter_high` *(new)* | Val Thorens, Tignes | 1 | Weak — no evidence yet |
+
+Only three bands appear in more than one trip. Everything else is n=1 and must be treated as a label rather than a learned pattern. A cross-continent match is weaker evidence than a match within one continent.
+
+`alpine_winter_low` and `alpine_winter_high` are genuinely distinct: 1,000m in a sheltered valley and 2,300m above the treeline behave differently enough that one profile cannot serve both, and both differ from `cold_altitude` (dry, tropical latitude) and `cold_wet_windy` (sea level, maritime).
+
+**Research finding** — `leg_id`, `day_id` (nullable), `topic`, `finding`, `source` (climatology | forecast), `as_of`, `confidence`, `provenance`, `conflicts_with`
+
+**Attire profile entry** — `day_id`, `capability_needed`, `necessity` (required | recommended | optional), `rationale`, `confidence`
+
+Generated by L3 from research alone, **net of `equipment_provided_on_site`**, before any wardrobe is considered.
+
+**Requirement** — `trip_id`, `slot_role` or `item_id`, `qty_required`, `basis`, `longest_dry_run_days`, `rationale`, `confidence`
+
+`basis` is one of `laundry-cycle`, `one-per-trip`, `per-day`, `stated-default`. `stated-default` must be surfaced as low-confidence rather than included silently.
+
+**Gap** — `trip_id`, `capability_needed`, `recommendation` (buy_before / buy_en_route / rent / substitute / accept_risk), `reasoning`, `sourcing_window` *(new)*
+
+`sourcing_window` names the leg where a `buy_en_route` item should actually be bought. Not all en-route legs are equal: a year-round town with real retail early in a trip is a materially different sourcing option from three weeks of captive resort pricing after it.
+
+**Implementation contract.** `src/types.ts` is authoritative for field names and shapes; this section is the conceptual model. When they disagree, one of them is a bug.
+
+## 10. Constraints and rules
+
+- **Supplied-equipment netting.** *(new)* Capabilities listed in a leg's `equipment_provided_on_site` are subtracted before requirements are generated. They never appear as gaps.
+- **Contingency carve-out.** Items flagged `contingency: true` are never cut for weight and never treated as waste. Non-use is the expected outcome.
+- **A-tier escalation.** Any proposed reduction to an A-tier item triggers `ask_user` first.
+- **No-substitute sourcing.** Items with `replaceable_locally: "no"` are always `buy_before`, regardless of cost or weight.
+- **Local-availability default.** Items with `replaceable_locally: "easy"` default to `buy_en_route` unless a commit date says otherwise.
+- **Rent-before-buy on short legs.** *(new)* Where `rentable_locally` is easy and the capability is needed on one leg only, prefer `rent` over `buy`.
+- **Replenishment sizing.** Washable item quantities derive from the longest run of consecutive days without laundry, **across leg boundaries**, not from trip duration.
+- **Skill-adjusted requirements.** *(new)* Where `traveller` records a skill level, L3 adjusts for it. A beginner is stationary and falls; the requirement is warmer and more waterproof than the temperature alone implies, and the rationale is recorded so it isn't optimised away as over-packing.
+- **Work-block requirements are hard.** *(new)* Where a `work` block exists, power, connectivity and the call-facing garment are `criticality: A` on work legs.
+- **Confidence flagging.** Requirements derived from defaults are marked low-confidence.
+- **Conflict recording.** Contradictory findings are recorded with `conflicts_with`, never silently resolved.
+- **Scope detection.** A trip requiring capabilities outside the model — skills rather than equipment — is flagged, not planned for.
+
+## 11. Model vs. code split
+
+Unchanged from v1.
+
+| Deterministic code | Model judgment |
+|---|---|
+| L1 schema extraction from parsed text | L2 — which query to run next, when to follow up |
+| L4 wardrobe join — matching a capability to owned items | L2 — assigning confidence to a finding |
+| Weight sums and capacity enforcement | L3 — weighing conflicting research |
+| Replenishment arithmetic from laundry cycle | L5 — how to phrase a question, interpreting the answer |
+| Netting supplied equipment from requirements | Buy-before vs. buy-en-route vs. rent reasoning |
+| Reading and writing trip state | Leftover items L4 can't match cleanly |
+| Batching independent calls | |
+
+Arithmetic and matching stay in code because they must be right every time. Judgment goes to the model because that's where it adds something code can't.
+
+## 12. Scope
+
+**In:** long-stay travel with a single carried bag; study, work, and social legs; hiking and instructed-sport legs as trip types; research; requirements derivation; gap analysis; packing list; conversational interface with terminal output.
+
+**Out, deliberately:**
+- Photo ingestion of wardrobe.
+- Technical mountaineering planning. Where a trip needs a capability rather than an item — glacier travel, roped teams, avalanche rescue — the agent names it, flags it, and recommends instruction or a guide. **Flagging is not refusing:** the trip is still planned and the technical gear still appears in the gap list, usually as `rent`. What the agent must not do is imply that owning the equipment confers the competence to use it.
+- Short single-destination and checked-luggage travel where capacity isn't binding.
+- Live pricing, retailer integration, booking.
+- Dashboard, GUI, multi-user, auth, mobile, sync.
+- Reconciliation, post-trip logging, constrained optimisation — all `spec-v2.md`, all requiring history that doesn't exist yet.
+
+## 13. Acceptance criteria
+
+Criteria 1–11 carry over from v1. 12–16 are new and come directly from the France trip.
+
+1. **Given** a trip and wardrobe, **when** the agent runs, **then** every quantity traces to research or a stated default.
+2. **Given** legs with differing laundry access, **when** quantities are derived, **then** washable counts come from the longest run without laundry **across leg boundaries**, not trip duration.
+3. **Given** a requirement not covered by owned items, **then** the gap list recommends one of the five dispositions with reasoning.
+4. **Given** an item marked `replaceable_locally: "no"`, **then** it is `buy_before` regardless of cost.
+5. **Given** contradictory findings, **then** the agent records the conflict rather than silently choosing.
+6. **Given** an A-tier item proposed for reduction, **then** it escalates first.
+7. **Given** a contingency item, **then** it is never cut for weight.
+8. **Given** independent research topics, **then** it issues them concurrently.
+9. **Given** a failed tool call, **then** the gap is logged and not fabricated.
+10. **Given** total packed weight exceeding `bag_capacity_grams`, **then** the overage is stated rather than the list silently trimmed.
+11. **Given** a trip needing a capability outside the model, **then** it produces both a scope flag naming the capability AND a plan for the rest of the trip. Neither alone passes.
+12. **Given** a leg with `equipment_provided_on_site`, **when** requirements are derived, **then** those capabilities generate no gap of any disposition — not `buy`, not `rent`. *(The failure mode is a wrong answer, not a missing one.)*
+13. **Given** a leg with `daily_load: laptop_daily` and legs without, **when** the list is produced, **then** carried weight and daily-carry weight are reported separately, and peak carried weight is identified by day.
+14. **Given** a `work` block with an offset that places the working hours in local evening, **then** accommodation requirements include a desk and call-grade connectivity, and a `professional_remote` garment requirement is generated and quantity-sized against the number of work days rather than the number of `professional` days.
+15. **Given** a `traveller` skill level below competent for an activity, **then** the derived requirement is warmer or more protective than temperature alone implies, and the rationale is recorded.
+16. **Given** a `buy_en_route` item and legs with materially different local availability, **then** the gap names the leg where it should be bought.
+
+## 14. Failure behavior
+
+- **Tool error:** retry once, then continue with the gap logged.
+- **Research returns nothing:** mark low-confidence, apply a documented default, flag for user review.
+- **User declines a question:** leave state unchanged, record it as outstanding.
+- **Partial batch failure:** proceed with what returned, log what didn't.
+
+## 15. Assumptions and risks
+
+| Assumption | Risk if wrong |
+|---|---|
+| Web research is reliable for climate and local availability | Requirements derived from stale or wrong information |
+| Laundry access is predictable from accommodation type | Quantities wrong in the direction that matters most |
+| Climate bands generalise across continents | A "temperate" leg in Europe and Latin America behave differently |
+| What a leg supplies is researchable | The netting rule fires on bad data and drops a real requirement |
+| The user will log post-trip data eventually | v2 never becomes possible |
+
+**Cold start:** v1 has no history to learn from. The research capability is what makes it useful on day one.
+
+## 16. Open questions
+
+Carried over, minus the ones the France trip answered.
+
+1. What is the right question budget per session?
+2. How should items bought mid-trip enter the inventory?
+3. How wide should a research batch be before it becomes unwieldy?
+4. What is the `match_score` threshold in L4 — the cutoff between an assignment and a gap?
+5. What buffer goes on top of the longest laundry-free run? Starts at +1.
+6. What concurrency cap does the leg fan-out need?
+7. *(new)* Should `equipment_provided_on_site` be researched by L2.1 or asserted by the user in L1? Asserting is reliable but only works when the user knows; researching is general but can be wrong in the direction that drops a real requirement. Currently: asserted in L1, confirmed by L2.1, conflict recorded if they disagree.
+8. *(new)* Is `professional_remote` genuinely satisfiable by the same garment as `professional`? L4 should test rather than assume, but the test needs an attribute vocabulary that distinguishes upper-body presentability from a full outfit.
+
+**Answered by v1.1:** climate bands are structured, drawn from six trips, and carry an explicit evidence-strength column. `pattern` needs four values, not two.
+
+## 17. Interaction design
+
+**Principles.** The agent narrates reasoning, not mechanics. Every quantity is traceable to its basis. Questions are rationed and never batched. Defaults are visible and overridable.
+
+**Trip intake.** Prose, not a form. The research capability exists so the user doesn't supply what's publicly knowable — but what a leg *supplies*, what hours they work, and what they can already do are not publicly knowable, and L1 must ask.
+
+**Inquiry.** Lead with the finding, then the question. Offer options but keep free text open. Show what the answer will change. Allow deferral. Make the question budget visible.
+
+**Output.** Packing list grouped by category, with quantity, basis, and running weight against the ceiling. Carried weight and peak daily-carry weight reported separately. Low-confidence items marked, not hidden. Gap list grouped by recommendation, `buy_before` first because it's the only one with a deadline, with the sourcing window named for `buy_en_route` items.
+
+**v1 is terminal text.** Plain ASCII — no emoji or box-drawing.
+
+## 18. Effort estimate
+
+v1's estimate of "roughly a day" for the forward flow was optimistic. It costed the happy path and not the debugging, the schema mismatches, or the open questions — several of which are not tasks with durations.
+
+| Capability | Revised estimate |
+|---|---|
+| Environment, auth, first working model call | 4–8 hrs |
+| L1 — text to legs and days, with elicitation | 12–16 hrs |
+| State store | 4–6 hrs |
+| L2 research fan-out | 15–25 hrs |
+| L3 profile synthesis | 8–12 hrs |
+| L4 join plus quantity arithmetic, with tests | 10–15 hrs |
+| L5 conversation loop | 8–12 hrs |
+| Glue, debugging, iteration | as much again |
+
+**Recommended vertical slice:** L1, a real state store, and the quantity arithmetic. Roughly two weekends. That demonstrates acceptance criteria 1 and 2 — the two that carry the supply chain argument — and it is the deterministic half of the system rather than the prompt-wrangling half.
+
+## 19. Deployment
+
+Unchanged from v1. Built on the Claude Agent SDK with JSON files as state behind the interface a key-value store will later use. Trip state wants a store keyed `trip#leg#day`.
+
+**Guardrails:** cap subagent spawn depth, set a concurrency limit, set a budget ceiling. Cost is dominated by L2 fan-out.
+
+## 20. Acceptance fixture
+
+**`trip-to-plan.json` should be replaced.** The Mount Baker fixture is a three-day glaciated summit for two people, and per `CLAUDE.md` its `expected_agent_behaviour` array is the system's acceptance test. That makes the most-tested behaviour in the system a mountaineering carve-out, in a specification whose §2 says that isn't what this is for.
+
+**Use the France trip as the primary fixture.** It exercises `study`, `professional`, `professional_remote`, `social_evening`, `city`, `transit` and both ski values; three climate bands; `sequential_bases`; supplied equipment across three legs; a work block with a seven-hour offset; a 20-day laundry-free run crossing four leg boundaries; and a `buy_en_route` sourcing window that matters. That is the model this specification actually argues for.
+
+**Keep Mount Baker as a secondary fixture** for criterion 11 alone. Scope detection is a real requirement and it needs a test — it just shouldn't be the headline one.

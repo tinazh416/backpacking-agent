@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Secrets
+.env
+.env.local
+.env.*.local
+
+# Claude Code local session and settings files
+.claude/
+
+# Persisted trip state — written by the system, not source
+state/
+.trip-state/
+
+# Build / tooling output
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.vitest/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store

@@ -1,0 +1,88 @@
+# Working in this repo
+
+Read `specs/spec-v1.1.md` for the architecture and `BUILD.md` for tonight's scope. This file is the set of rules that are easy to violate while writing plausible-looking code.
+
+## Hard rules
+
+**This is a long-stay travel planner, not an expedition planner.** Weeks or months out of one bag, usually with a base, usually with a study, work, or social component. A hiking or instructed-sport leg inside a longer trip is in scope, and it is the tightest constraint the system handles.
+
+Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capability, recommends instruction or a guide — and then keeps planning. Flagging is not refusing. A run that produces no flag has lost the boundary; a run that produces only a flag has over-corrected.
+
+**The vocabularies are not invented.** `activity_type`, `climate_band` and `pattern` all come from six real trips — five in `specs/trip-itineraries.md` plus the France trip in `fixtures/`. Spec §9 records how much evidence sits behind each value. Adding a value should mean a real leg needed it. Do not add a climate band because it looks like a gap in the taxonomy.
+
+**The failure mode is drift back into a terrain model:** elevation, shells, layers, and nothing else. If you are adding `activity_type` values and they are all terrain, or writing a prompt that says "summit day", you are rebuilding the model the spec explicitly rejects. `professional`, `professional_remote` and `social_evening` cannot be derived from weather and cannot be improvised abroad in the right size. They stay.
+
+**`activity_type` is a list, never one value.** A weekday during a study exchange is `["study","city"]` and often carries `social_evening`. Collapsing it drops the requirement users actually notice.
+
+**Netting comes before requirements.** A leg's `equipment_provided_on_site` is subtracted before L3 generates capability needs. This is the one rule whose violation produces a *wrong* answer rather than a missing one: skip it and a three-week all-inclusive ski trip generates a ski requirement across 21 days, L4 finds nothing owned, and the gap list recommends buying skis for a trip that includes them.
+
+**Carried is not used.** `daily_load` at leg level is what separates trip load from daily load. A laptop carried 42 days and used on 15 sizes the daypack from the wrong weeks in both directions.
+
+**Quantities are arithmetic, never judgment.** How many of a thing to carry comes from the longest run of consecutive days with no laundry, **across leg boundaries**, plus a buffer. Never from trip length, and never from a model. If a prompt anywhere asks for a count, that is a bug.
+
+**`laundry_access: "possible"` is not `"occasional"`.** An Airbnb that might have a machine is a different planning input from a hostel that charges for one. Sizing treats `possible` as `none` until L2.1 confirms.
+
+**L3 output is wardrobe-agnostic.** Slots describe function — "insulating midlayer, packable" — never products, never counts. L3 has no read access to the wardrobe and should not be given any.
+
+**L4 never calls a model.** It is pure functions over records. If you find yourself wanting a model there, the attribute vocabulary is too loose — fix that instead.
+
+**Do not add subagents.** The pipeline stages have a known shape and count. If a stage seems to need delegation, it needs a parallel `query()` instead. L5 is the only stage that may spawn.
+
+**Never trust a call's final message about what it wrote.** Re-read the store and check.
+
+## The rules that live in code, not in a prompt
+
+L4 enforces these. None of them are a model's call:
+
+- `equipment_provided_on_site` capabilities generate no gap of any disposition
+- `replaceable_locally: "no"` → always `buy_before`, whatever the cost
+- `replaceable_locally: "easy"` → `buy_en_route` unless a commit date says otherwise
+- `rentable_locally: "easy"` on a single-leg need → prefer `rent` over `buy`
+- `contingency` items are never cut for weight, never counted as waste
+- `criticality: "A"` escalates to the user before any reduction
+- Washable quantities come from the longest laundry-free run across legs
+- Every quantity carries a `basis`; `stated-default` is marked low-confidence
+- Contradictions go in `conflicts_with`, never silently resolved
+
+## State
+
+Persist after each stage, keyed `trip#leg#day`.
+
+- `META`, `LEG#*`, `LEG#*#DAY#*` — write once in L1, never update
+- `LEG#*#RESEARCH#*` — append-only, keyed by `as_of`
+- `PROFILE`, `MATCH`, `REQUIREMENT#*` — regenerable, overwrite freely
+- `DECISION#*` — human-authored, must survive refresh and replay into L4
+- `QUESTION#*` — deferred or declined; recorded so it is not re-asked
+
+## Prompts are files
+
+System prompts live in `src/prompts/*.md` and load at runtime. Edit the markdown, not string literals in the stage modules. If you change a prompt's output contract, update the Zod schema in the same commit.
+
+## Tool handler conventions
+
+A handler error does not stop the agent loop — the SDK returns it to the model as a tool result. So the error text **is** the repair instruction.
+
+- Name the field and the day: `day 4: exposure missing`
+- Say what to do: `Lower confidence on day(s) 2, 3`
+- Never return a bare exception or stack trace
+
+Zod validates shape. Anything requiring knowledge of the itinerary — day coverage, date alignment, whether research contradicts what L1 declared — is a handler check against the store, not a schema rule.
+
+## Testing
+
+- L4 and the key builders get real unit tests — they are deterministic. **The longest-laundry-free-run calculation crossing leg boundaries is the one to write first.** The France fixture has a 20-day run spanning four legs; use it.
+- Tool handlers get tests with hand-built payloads, including rejection paths. Those messages are load-bearing.
+- Stages don't get unit tests. Run them against `fixtures/` and read the actual cost numbers.
+
+## Acceptance fixtures
+
+`fixtures/trip-learn-french-and-ski.txt` is primary. It exercises six activity types, three climate bands, `sequential_bases`, supplied equipment on three legs, a work block with a seven-hour offset, and a laundry-free run crossing four leg boundaries.
+
+`specs/trip-to-plan.json` (Mount Baker) is secondary, kept for scope detection only. It must produce BOTH a flag naming glacier travel AND a full plan, with technical gear recommended as rent rather than buy.
+
+## When adding a stage or tool
+
+1. Type it in `src/types.ts` first
+2. Add the key builder to `src/store/keys.ts`
+3. Write the tool with validation before writing the prompt
+4. Scope it so a stage cannot reach a tool outside its lane

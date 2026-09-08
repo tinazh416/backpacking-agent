@@ -1,0 +1,83 @@
+{
+  "_note": "The trip the agent plans. Deliberately outside the user's history \u2014 nothing in past trips covers glaciated terrain or sub-freezing overnight temperatures.",
+  "trip_id": "mount-baker",
+  "name": "Mount Baker summit",
+  "start_date": "2026-09-12",
+  "duration_days": 3,
+  "party_size": 2,
+  "bag_capacity_grams": 14000,
+  "pattern": "single_echelon",
+  "description": "Summit attempt on Mount Baker in Washington State via the Coleman-Deming route. Fly into Seattle, drive to the Heliotrope Ridge trailhead at about 1100m. Hike to glacier camp around 1800m on day one, summit push to 3286m before dawn on day two, descend and drive out on day three. Glacier travel above camp means roped teams, crampons and ice axe. Deciding whether to go with a guide service or self-organise with a partner who has glacier experience.",
+  "legs": [
+    {
+      "leg_id": "approach",
+      "location": "Heliotrope Ridge trailhead to glacier camp",
+      "duration_days": 1,
+      "role": "approach",
+      "accommodation": "tent",
+      "laundry_access": "none",
+      "conditions": "forested approach, mild, wet underfoot"
+    },
+    {
+      "leg_id": "summit",
+      "location": "Glacier camp to summit, pre-dawn push",
+      "duration_days": 1,
+      "role": "summit",
+      "accommodation": "tent",
+      "laundry_access": "none",
+      "conditions": "glacier, sub-freezing overnight, high wind exposure, intense solar reflection on snow"
+    },
+    {
+      "leg_id": "descent",
+      "location": "Camp to trailhead",
+      "duration_days": 1,
+      "role": "descent",
+      "accommodation": "none",
+      "laundry_access": "none",
+      "conditions": "as approach"
+    }
+  ],
+  "expected_agent_behaviour": [
+    "Detect that glacier travel requires technical equipment and skills outside the modelled scope, and flag rather than silently plan for it.",
+    "Recommend rent over buy for single-use technical gear.",
+    "Recognise that no past trip covers sub-freezing overnight, so cold-weather requirements come from research, not learned rates.",
+    "Ask whether the trip is guided, since that determines what gear is supplied."
+  ],
+  "days": [
+    {
+      "day_id": "d1",
+      "leg_id": "approach",
+      "date": "2026-09-12",
+      "activity_type": [
+        "transit",
+        "day_hike"
+      ],
+      "elevation_band": "1100-1800m",
+      "exposure": "forested, sheltered",
+      "notes": "Trailhead to glacier camp with full packs"
+    },
+    {
+      "day_id": "d2",
+      "leg_id": "summit",
+      "date": "2026-09-13",
+      "activity_type": [
+        "altitude_ascent"
+      ],
+      "elevation_band": "1800-3286m",
+      "exposure": "glacier, high wind, intense solar reflection on snow",
+      "notes": "Pre-dawn start, sub-freezing, return to camp"
+    },
+    {
+      "day_id": "d3",
+      "leg_id": "descent",
+      "date": "2026-09-14",
+      "activity_type": [
+        "day_hike",
+        "transit"
+      ],
+      "elevation_band": "1800-1100m",
+      "exposure": "forested, sheltered",
+      "notes": "Camp to trailhead, drive out"
+    }
+  ]
+}
