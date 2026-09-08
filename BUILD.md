@@ -1,6 +1,6 @@
 # Build brief — tonight
 
-Read `specs/spec-v1.1.md` first. Build the forward flow: trip description in → research → attire profile → wardrobe join → gap list. Then, if L5 is working, close the loop with L6 (spec §8a, `specs/REPLAN-LOOP.md`).
+Read `specs/spec-v1.1.md` first. Build the forward flow: trip description in → research → attire profile → wardrobe join → gap list. Then, if L5 is working, close the loop with L6 (spec §8a).
 
 **Not tonight:** reconciliation, post-trip logging, constrained optimisation, any UI, deployment. All of that is `spec-v2.md`.
 
@@ -15,7 +15,6 @@ This is the rule that decides whether tonight ends with something that runs. A w
 | File | Role |
 |---|---|
 | `specs/spec-v1.1.md` | Requirements. Architecture §7, data model §9, rules §10, acceptance criteria §13. |
-| `specs/REPLAN-LOOP.md` | The L6 re-plan loop, folded into spec §8a. Build last, only once L5 works. |
 | `specs/spec-v2.md` | Deferred scope. Reference only — do not build from it. |
 | `specs/wardrobe.json` | On-hand inventory. Input to L4. |
 | `specs/trip-itineraries.md` | Past trips. Reference only — reconciliation is v2. |
@@ -66,6 +65,10 @@ The layered structure is the outer shape. Agency lives in L2, L5 and L6.
 **In L6:** the model works out *which* stages that answer invalidated. There is no lookup table from user responses to stage sets — the dependency graph is real, but the mapping from an arbitrary sentence into it is not enumerable.
 
 **The test:** before running an L2 call, try to predict its exact sequence of searches. Before running L6 on a correction, try to predict which stages it will re-run. If you can, it's a script with a model inside it.
+
+**How to describe it, once L6 exists:** *"It's an agent with a re-plan loop. It plans a trip, shows you the gaps, and when you push back it works out what your answer invalidates and recomputes only that. The pipeline inside the loop is deterministic where determinism is correct — extraction, and matching capabilities to what you own. The model decides what to research, what a correction touches, and what to ask you."*
+
+Until L6 exists, drop the first sentence and the clause about corrections. The rest is true of L2 and L5 alone.
 
 ## Parallelism
 

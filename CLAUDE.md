@@ -26,7 +26,7 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **L4 never calls a model.** It is pure functions over records. If you find yourself wanting a model there, the attribute vocabulary is too loose — fix that instead.
 
-**Do not add subagents.** The stages have a known shape and count: L1 through L5 in the pipeline, plus L6, the re-plan loop that runs the pipeline rather than sitting inside it (spec §8a, `specs/REPLAN-LOOP.md`). That is the whole set — six, and no more without changing the spec first. If a stage seems to need delegation, it needs a parallel `query()` instead. L5 is the only stage that may spawn; L6 re-invokes existing stage entrypoints and never spawns anything.
+**Do not add subagents.** The stages have a known shape and count: L1 through L5 in the pipeline, plus L6, the re-plan loop that runs the pipeline rather than sitting inside it (spec §8a). That is the whole set — six, and no more without changing the spec first. If a stage seems to need delegation, it needs a parallel `query()` instead. L5 is the only stage that may spawn; L6 re-invokes existing stage entrypoints and never spawns anything.
 
 **L6 is not built until L5 works.** It has nothing to loop over otherwise. Its build-order position is in `BUILD.md`.
 
