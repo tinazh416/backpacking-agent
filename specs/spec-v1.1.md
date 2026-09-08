@@ -124,7 +124,7 @@ Capacity is respected in v1 but not optimised against — that sits in v2.
 
 ## 7. Architecture
 
-Unchanged from v1. Five layers. Not five subagents — three of them are cheaper and more reliable as plain code or conversation.
+Unchanged from v1. Five layers in the pipeline. §8a adds L6, a re-plan loop that runs the pipeline rather than sitting inside it — the five layers below are unchanged. Not five subagents — three of them are cheaper and more reliable as plain code or conversation.
 
 | Layer | What it does | Mechanism | Why |
 |---|---|---|---|
@@ -169,22 +169,24 @@ For per-day variance to be researchable, each day needs **activity type, elevati
 
 ## 8. Agent capabilities
 
-Unchanged from v1. The agency lives in two places.
+The agency lives in three places.
 
 **Inside L2.** Each research call decides what to query, how to follow up on a surprising finding, and when it has enough.
 
 **Inside L5.** Iteration with the user is genuinely open-ended.
 
+**Inside L6.** The re-plan loop decides what a user's correction invalidated and which stages therefore have to run again. New in v1.1, specified below. It is additive: no existing stage changes.
+
 **L1, L3, and L4 are deterministic by design.** Extraction, synthesis against a schema, and a constraint-satisfaction join are all things code does more reliably than a model. Being able to say which parts of the system aren't agentic, and why, is a stronger position than claiming everything is.
 
-**Observe** — L2 retrieves one research slice at a time; L5 receives user answers.
-**Orient** — L2 classifies findings by confidence and regime; L3 weighs them against criticality tiers.
+**Observe** — L2 retrieves one research slice at a time; L5 receives user answers; **L6 reads current state to determine what the answer touched.**
+**Orient** — L2 classifies findings by confidence and regime; L3 weighs them against criticality tiers; **L6 classifies a user response against the dependency graph.**
 **Inquire** — L1 elicits laundry, rental, and work preferences; L5 asks about ambiguous gaps. Rationed, one at a time.
-**Resolve** — L5 closes an open question with a decision and reasoning, recorded so it isn't re-litigated.
-**Optimize** — L3 and L4 produce the best profile available under the capacity ceiling. Full constrained optimisation deferred to v2.
-**Act** — writes findings, profile, and gaps to trip state.
+**Resolve** — L5 closes an open question with a decision and reasoning; **L6 records it as a `DECISION#*` that survives every subsequent re-plan.** This is what makes resolution durable rather than a single turn.
+**Optimize** — L3 and L4 produce the best profile available under the capacity ceiling; **L6 re-runs them against the corrected picture**, so optimisation happens on current facts rather than only on the first pass. Full constrained optimisation deferred to v2.
+**Act** — writes findings, profile, gaps, and **invalidation decisions** to trip state.
 
-**Stop conditions:** research complete per leg, question budget spent, or profile satisfies the capacity constraint.
+**Stop conditions:** research complete per leg, question budget spent, or profile satisfies the capacity constraint. Once L6 is running these are the pipeline's stop conditions, not the system's — the loop has its own, below.
 
 ### Parallelism
 
@@ -197,6 +199,51 @@ L2.0 and L2.1 run in parallel, and each fans out across legs simultaneously. Wit
 **Partial failure:** proceed with what returned, log what didn't.
 
 **Spawn control:** subagent depth 0 (L5 excepted), plus a concurrency limit and a budget cap.
+
+## 8a. L6 — the re-plan loop
+
+The five stages produce a plan. L6 is what makes the system respond to the plan being wrong.
+
+After L5 surfaces gaps and the user reacts, their answer may invalidate work upstream. "Actually I'm skipping the Tignes week." "The Chamonix place has a washer after all." "I'd rather rent the shell than buy it." Each of these makes some subset of existing state stale — and *which* subset is not knowable in advance, because it depends on what the user said.
+
+L6 is a loop. Each pass:
+
+1. **Observe** — read the user's response and the current trip state.
+2. **Orient** — determine what it invalidates. A changed leg invalidates that leg's research, the profile days inside it, and any laundry-free run that crossed its boundary. A changed laundry fact invalidates quantities but not conditions research. A sourcing preference invalidates only the match.
+3. **Decide** — choose the minimum set of stages to re-run. Re-running everything is always correct and always wasteful; deciding what can be reused is the judgment.
+4. **Act** — invalidate the affected keys, re-run the chosen stages, write new state.
+5. **Repeat** — until the user has no further changes, or the plan satisfies the capacity constraint.
+
+**The model owns step 3.** No table maps user responses to stage sets. The dependency graph is real but the mapping from an arbitrary statement to a position in it is not enumerable, which is exactly the condition where a model earns its place. Same test as L2: if you can predict which stages a given correction will re-run, it is a script with a model inside it.
+
+### Invalidation rules the model must respect
+
+These are constraints on the decision, not a substitute for it. They restate §9's key lifecycle from the loop's side:
+
+- `META`, `LEG#*`, `LEG#*#DAY#*` are write-once. A change that alters the itinerary itself is a new trip, not a re-plan — say so rather than mutating them.
+- `DECISION#*` survives invalidation and replays into L4. A user who chose `rent` for a shell keeps that choice through any number of re-plans until they change it.
+- `QUESTION#*` survives. A question already declined is not re-asked.
+- `LEG#*#RESEARCH#*` is append-only, keyed by `as_of`. Re-running research adds a record; it never overwrites one. The prior finding stays readable.
+- `PROFILE`, `MATCH`, `REQUIREMENT#*` are regenerable and may be overwritten freely.
+
+### Why the loop is necessary rather than decorative
+
+Without L6, every user reaction re-runs the full pipeline — six legs of research for a laundry correction — or the plan silently goes stale while looking current. Both are worse than a model spending one call to work out that a laundry fact touches quantities and nothing else.
+
+The loop terminates on the user, not on a step count. That is the correct stop condition: the plan is done when the person planning the trip says it is.
+
+### Loop stop conditions
+
+- User signals no further changes.
+- Plan satisfies the capacity constraint and no gaps remain unresolved.
+- Question budget exhausted for this session.
+- No stage was invalidated by the last response — nothing left to recompute.
+
+### Build note
+
+L6 needs no new tools. It reads state through the existing read tools, invalidates through the store, and calls the existing stage entrypoints. The work is the decision logic and the invalidation rules — the pieces it operates on already exist. It is not a subagent, and it does not spawn: §7's spawn control is unchanged.
+
+Estimated build: 30–45 minutes on top of a working L5.
 
 ## 9. Data model
 

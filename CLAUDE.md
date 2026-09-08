@@ -26,7 +26,11 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **L4 never calls a model.** It is pure functions over records. If you find yourself wanting a model there, the attribute vocabulary is too loose — fix that instead.
 
-**Do not add subagents.** The pipeline stages have a known shape and count. If a stage seems to need delegation, it needs a parallel `query()` instead. L5 is the only stage that may spawn.
+**Do not add subagents.** The stages have a known shape and count: L1 through L5 in the pipeline, plus L6, the re-plan loop that runs the pipeline rather than sitting inside it (spec §8a, `specs/REPLAN-LOOP.md`). That is the whole set — six, and no more without changing the spec first. If a stage seems to need delegation, it needs a parallel `query()` instead. L5 is the only stage that may spawn; L6 re-invokes existing stage entrypoints and never spawns anything.
+
+**L6 is not built until L5 works.** It has nothing to loop over otherwise. Its build-order position is in `BUILD.md`.
+
+**L6 decides, it does not look things up.** The model chooses which stages a user's correction invalidated. If you find yourself writing a map from user responses to stage sets, you have replaced the one judgment that makes this a loop rather than a pipeline with a rerun script.
 
 **Never trust a call's final message about what it wrote.** Re-read the store and check.
 
@@ -53,6 +57,8 @@ Persist after each stage, keyed `trip#leg#day`.
 - `PROFILE`, `MATCH`, `REQUIREMENT#*` — regenerable, overwrite freely
 - `DECISION#*` — human-authored, must survive refresh and replay into L4
 - `QUESTION#*` — deferred or declined; recorded so it is not re-asked
+
+L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, append to research, never touch the write-once keys. A correction that alters the itinerary itself is a new trip — say so rather than mutating `LEG#*`.
 
 ## Prompts are files
 

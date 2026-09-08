@@ -1,12 +1,12 @@
 # Build brief — tonight
 
-Read `specs/spec-v1.1.md` first. Build the forward flow: trip description in → research → attire profile → wardrobe join → gap list.
+Read `specs/spec-v1.1.md` first. Build the forward flow: trip description in → research → attire profile → wardrobe join → gap list. Then, if L5 is working, close the loop with L6 (spec §8a, `specs/REPLAN-LOOP.md`).
 
 **Not tonight:** reconciliation, post-trip logging, constrained optimisation, any UI, deployment. All of that is `spec-v2.md`.
 
 ## Method: skeleton first, then replace
 
-Build all five stages **stubbed** in the first hour — each returning hardcoded data, wired together, writing to state. Then replace stubs with real implementations.
+Build all five pipeline stages **stubbed** in the first hour — L6 is not part of the skeleton, it has nothing to loop over yet — each returning hardcoded data, wired together, writing to state. Then replace stubs with real implementations.
 
 This is the rule that decides whether tonight ends with something that runs. A working pipeline with fake research beats real research with no pipeline. At any point after hour one, the thing executes end to end.
 
@@ -15,6 +15,7 @@ This is the rule that decides whether tonight ends with something that runs. A w
 | File | Role |
 |---|---|
 | `specs/spec-v1.1.md` | Requirements. Architecture §7, data model §9, rules §10, acceptance criteria §13. |
+| `specs/REPLAN-LOOP.md` | The L6 re-plan loop, folded into spec §8a. Build last, only once L5 works. |
 | `specs/spec-v2.md` | Deferred scope. Reference only — do not build from it. |
 | `specs/wardrobe.json` | On-hand inventory. Input to L4. |
 | `specs/trip-itineraries.md` | Past trips. Reference only — reconciliation is v2. |
@@ -31,6 +32,7 @@ This is the rule that decides whether tonight ends with something that runs. A w
 | L3 | Main agent, strict schema | Attire profile per day, from research only. No wardrobe |
 | L4 | Deterministic code | Join profile capabilities against owned items. Quantity arithmetic |
 | L5 | Main agent conversation | Iterate on gaps |
+| L6 | Main agent loop around L1–L5 | Re-plan. Decides what a user's correction invalidated, re-runs only those stages. Not a stage in the pipeline — the thing that runs it |
 
 **L1, L3 and L4 are not subagents.** L1 is extraction, L3 is synthesis needing both L2 branches in one context, L4 is a constraint-satisfaction join. Making them subagents costs money and reliability for nothing. That's a design decision, not a shortfall — say so.
 
@@ -47,18 +49,23 @@ L2 is first in the flow and last to build. A stubbed L2 blocks nothing downstrea
 3. **L3 real.** One model call against a strict schema. Wardrobe-agnostic — slots describe function, never products, never counts.
 4. **L5 real.** A conversation loop over the gap list.
 5. **L2 real.** Expect not to finish. Research, fan-out, parallelism, budget caps, partial-failure handling — more than half the difficulty in the system.
+6. **L6 real.** 30–45 minutes. No new tools: it reads state through the existing read tools, invalidates through the store, and calls the existing stage entrypoints. The work is the decision logic and the invalidation rules in spec §8a.
+
+**L6's only hard gate is step 4, not step 5.** It needs a working L5 to have something to react to; it does not need real research, and it runs fine over stubbed L2. So if L2 is eating the night — and it will — L6 can be pulled ahead of it. That is a deliberate call to make out loud, not a drift: L2 real is the larger engineering result, L6 is what makes the system a loop rather than a pipeline. Do not start L6 before L5 works, in either order.
 
 **If behind at any point:** leave the stub in and move on. Note what's stubbed in `RUN-NOTES.md`.
 
 ## What keeps this an agent
 
-The layered structure is the outer shape. Agency lives in L2 and L5.
+The layered structure is the outer shape. Agency lives in L2, L5 and L6.
 
 **Inside each L2 call:** the model decides what to query, whether a finding warrants a follow-up, and when it has enough. Not scripted.
 
 **In L5:** the user's answer determines what recomputes and what gets asked next.
 
-**The test:** before running an L2 call, try to predict its exact sequence of searches. If you can, it's a script with a model inside it.
+**In L6:** the model works out *which* stages that answer invalidated. There is no lookup table from user responses to stage sets — the dependency graph is real, but the mapping from an arbitrary sentence into it is not enumerable.
+
+**The test:** before running an L2 call, try to predict its exact sequence of searches. Before running L6 on a correction, try to predict which stages it will re-run. If you can, it's a script with a model inside it.
 
 ## Parallelism
 
@@ -135,6 +142,7 @@ Prefer the smaller version. A plain JSON file beats a store abstraction. One ret
 - Prescription medication is `buy_before`; plug adapter is `buy_en_route`
 - Washable quantities cite a laundry-free run, not 42 days
 - Trip state on disk shows the reasoning, not just the answer
+- If L6 was reached: a correction re-ran a strict subset of stages, and `DECISION#*` and `QUESTION#*` survived the re-plan
 - `RUN-NOTES.md` records what's stubbed and two things the spec got wrong
 
 ## Before calling it finished
