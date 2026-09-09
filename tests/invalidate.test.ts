@@ -11,8 +11,10 @@ import { describe, expect, it } from 'vitest';
 import { TripStore } from '../src/store/store.js';
 import {
   applyInvalidation,
+  effectsForTopic,
   isReplannable,
   planInvalidation,
+  stagesForTopics,
   withDownstream,
 } from '../src/l6/invalidate.js';
 import {
@@ -49,6 +51,73 @@ describe('isReplannable', () => {
     expect(isReplannable('L1')).toBe(false);
     expect(isReplannable('L3')).toBe(true);
   });
+
+  it('excludes the research branches, because re-running them is a refresh', () => {
+    // Appending findings under a new as_of is "npm run resume", not something a
+    // re-plan does silently. L6 names what changed; it does not re-research.
+    expect(isReplannable('L2.0')).toBe(false);
+    expect(isReplannable('L2.1')).toBe(false);
+  });
+});
+
+describe('effectsForTopic', () => {
+  it('treats a laundry finding as quantities only', () => {
+    // The defect this file exists for. A confirmed washing machine changes how
+    // many of a thing to carry; it never changes whether the day needs it.
+    expect(effectsForTopic('logistics:laundry')).toEqual(['quantities']);
+  });
+
+  it('treats a supplied-equipment finding as netting', () => {
+    // What the leg hands you changes what the profile must subtract, so the
+    // profile has to be regenerated. Same branch as laundry, different reach.
+    expect(effectsForTopic('logistics:inclusions')).toEqual(['netting']);
+    expect(effectsForTopic('logistics:supplied')).toEqual(['netting']);
+  });
+
+  it('treats conditions as demand', () => {
+    expect(effectsForTopic('conditions:temperature')).toEqual(['demand']);
+    expect(effectsForTopic('conditions:uv')).toEqual(['demand']);
+  });
+
+  it('treats rental and retail as sourcing only', () => {
+    expect(effectsForTopic('logistics:rental')).toEqual(['sourcing']);
+    expect(effectsForTopic('logistics:retail')).toEqual(['sourcing']);
+  });
+
+  it('is case-insensitive and matches on the longest prefix', () => {
+    expect(effectsForTopic('Logistics:Laundry:Chamonix')).toEqual(['quantities']);
+  });
+
+  it('is conservative about a topic nobody classified', () => {
+    // An unknown topic reaches everything. A change nobody categorised is not a
+    // change nobody has to act on.
+    expect(effectsForTopic('logistics:something-new')).toHaveLength(4);
+  });
+});
+
+describe('stagesForTopics', () => {
+  it('LAUNDRY REACHES L4, NOT L3', () => {
+    // The whole point. Before this, an L2.1 finding of any kind forced L3, and
+    // the profile regenerated for $3.17 while L6 was reasoning, correctly, that
+    // it should not.
+    expect(stagesForTopics(['logistics:laundry'])).toEqual(['L4', 'L5']);
+  });
+
+  it('SUPPLIED EQUIPMENT REACHES L3', () => {
+    expect(stagesForTopics(['logistics:inclusions'])).toEqual(['L3', 'L4', 'L5']);
+  });
+
+  it('takes the widest reach when both kinds changed', () => {
+    expect(stagesForTopics(['logistics:laundry', 'logistics:inclusions'])).toEqual([
+      'L3',
+      'L4',
+      'L5',
+    ]);
+  });
+
+  it('reaches nothing when no topic is named', () => {
+    expect(stagesForTopics([])).toEqual([]);
+  });
 });
 
 describe('withDownstream', () => {
@@ -58,16 +127,12 @@ describe('withDownstream', () => {
     expect(withDownstream(['L3'])).toEqual(['L3', 'L4', 'L5']);
   });
 
-  it('adds the whole chain below a research branch', () => {
-    expect(withDownstream(['L2.1'])).toEqual(['L2.1', 'L3', 'L4', 'L5']);
-  });
-
   it('leaves a leaf stage alone', () => {
     expect(withDownstream(['L5'])).toEqual(['L5']);
   });
 
   it('deduplicates and keeps pipeline order', () => {
-    expect(withDownstream(['L4', 'L2.0'])).toEqual(['L2.0', 'L3', 'L4', 'L5']);
+    expect(withDownstream(['L4', 'L3'])).toEqual(['L3', 'L4', 'L5']);
   });
 });
 
@@ -120,6 +185,27 @@ describe('planInvalidation', () => {
 
   it('returns no runnable stage when only L1 is asked for', () => {
     expect(planInvalidation(seeded(), ['L1'], []).stages).toEqual([]);
+  });
+
+  it('keeps the profile when only laundry changed', () => {
+    // End to end through the planner: a laundry topic drops MATCH and the
+    // REQUIREMENT keys and leaves PROFILE alone.
+    const plan = planInvalidation(seeded(), [], [], ['logistics:laundry']);
+    expect(plan.stages).toEqual(['L4', 'L5']);
+    expect(plan.toDrop).toContain(matchKey(T));
+    expect(plan.toDrop).not.toContain(profileKey(T));
+    expect(plan.effects).toEqual([{ topic: 'logistics:laundry', effects: ['quantities'] }]);
+  });
+
+  it('drops the profile when supplied equipment changed', () => {
+    const plan = planInvalidation(seeded(), [], [], ['logistics:inclusions']);
+    expect(plan.stages).toEqual(['L3', 'L4', 'L5']);
+    expect(plan.toDrop).toContain(profileKey(T));
+  });
+
+  it('still honours an explicitly forced stage alongside the topics', () => {
+    const plan = planInvalidation(seeded(), ['L3'], [], ['logistics:laundry']);
+    expect(plan.stages).toEqual(['L3', 'L4', 'L5']);
   });
 
   it('does not list a regenerable key that is not in the store', () => {

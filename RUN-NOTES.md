@@ -303,14 +303,59 @@ scoped to Chamonix; the runner only handles L3 and L4, ran neither for L2.1, and
 reported plain success. So the model believed a laundry finding had been
 appended when none had. It now says what it did not run and why.
 
-### One thing left open
+### The L2.1 blast-radius defect, and the fix
 
-L6 asked for L2.1, and `withDownstream` forced L3 along with it — so L3 re-ran
-for $3.17 and produced 599 entries where the first pass produced 862, *after L6
-had explicitly reasoned that L3 should not run*. The conservative rule
-overrode the correct judgment and churned the profile. Splitting L2.1 into its
-laundry half (which touches only L4) and its supplied-equipment half (which
-touches netting, so L3) is the fix, and it is a model change rather than a tweak.
+L6 asked for L2.1, `withDownstream` forced L3 along with it, and L3 re-ran for
+$3.17 — producing 599 entries where the first pass produced 862 — *after L6 had
+explicitly reasoned that L3 should not run*. The coarse rule overrode the
+correct judgment and churned the profile.
+
+The cause was treating a research branch as one thing. L2.1 produces changes
+with different blast radii: laundry changes how many of a garment to carry and
+never whether the day calls for it, while supplied equipment changes what the
+profile has to subtract. Same branch, different reach.
+
+Reach is now a property of the finding. `FINDING_EFFECTS` in
+`src/l6/invalidate.ts`:
+
+| Effect | Reaches | Topics |
+|---|---|---|
+| `demand` | L3, L4, L5 | `conditions:*`, `logistics:accommodation` |
+| `netting` | L3, L4, L5 | `logistics:inclusions`, `logistics:supplied` |
+| `quantities` | **L4, L5** | `logistics:laundry` |
+| `sourcing` | **L4, L5** | `logistics:rental`, `logistics:retail` |
+
+L6's `replan` tool now takes `changed_topics` and derives the stages: the model
+says what changed, code says how far it goes. A `classify_topic` tool lets it
+check first, and an unrecognised topic reaches everything — a made-up slug is
+the expensive option, not the safe one. L2.0 and L2.1 were dropped from the
+replannable set entirely, since the runner never could run them.
+
+### The loop, verified end to end
+
+One scripted answer confirming coin-operated machines at UCPA Val Thorens — a
+leg *inside* the binding run, chosen because Chamonix already counted as having
+laundry and could not have moved anything.
+
+| | before | after |
+|---|---|---|
+| laundry-free run | 14 days, 2 legs (Val Thorens -> Tignes) | **8 days, 1 leg** (New Year week) |
+| projected packed | 12,780 g | **11,080 g** |
+| over a 12,000 g ceiling | 780 g over | **within, by 920 g** |
+| gaps | 14 | 13 |
+| decisions carrying `resolves` | 0 of 3 | **1 of 5** |
+| profile | 599 entries | **599 entries, untouched** |
+
+L6 classified it `logistics:laundry` and re-ran **L4 and L5 only**, for $0.21.
+Its own words: *"That is logistics:laundry and nothing else."* The profile was
+not regenerated, which is the whole point — the previous behaviour would have
+spent another $3 to arrive at the same 599 entries.
+
+The chain that had never worked before: L5 recorded a decision carrying
+`resolves: {laundry_access, leg-2-val-thorens, occasional}`, L4 read it and gave
+it precedence over the `possible` still sitting in research, the binding run
+collapsed from fourteen days to eight, and underwear went from 15 to 9. A
+confirmation from the traveller reached the arithmetic for the first time.
 
 ## The Kilimanjaro fixture
 

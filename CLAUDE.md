@@ -32,7 +32,13 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **L6 is not built until L5 works.** It has nothing to loop over otherwise. Its build-order position is in `BUILD.md`.
 
-**L6 decides, it does not look things up.** The model chooses which stages a user's correction invalidated. If you find yourself writing a map from user responses to stage sets, you have replaced the one judgment that makes this a loop rather than a pipeline with a rerun script.
+**L6 decides what changed; the code decides how far it reaches.** The model names the topics a correction invalidated. If you find yourself writing a map from user responses to stage sets, you have replaced the one judgment that makes this a loop rather than a pipeline with a rerun script.
+
+**Reach is a property of the finding, not the branch.** `logistics:laundry` changes how many to carry and never whether the day needs it, so it reaches L4 and stops. `logistics:inclusions` changes what the profile subtracts, so it reaches L3. Both are L2.1. Treating a branch as one thing made a confirmed washing machine regenerate the whole profile for $3.17 while L6 was reasoning, correctly, that it should not. The mapping is `TOPIC_EFFECTS` in `src/l6/invalidate.ts`; an unclassified topic reaches everything.
+
+**A re-plan cannot re-run research.** Appending findings under a new `as_of` is a refresh — `npm run resume` — not something a correction does silently. L6's replannable stages are L3, L4 and L5 only.
+
+**A decision only reaches the arithmetic if it carries `resolves`.** Prose is for the person. `{field, leg_id, value}` is what L4 can read, and a decision outranks research on the same field: someone who phoned the accommodation beats an inference from a booking page.
 
 **Never trust a call's final message about what it wrote.** Re-read the store and check.
 

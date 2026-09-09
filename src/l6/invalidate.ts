@@ -1,10 +1,10 @@
 /**
- * What a re-plan is allowed to throw away.
+ * What a re-plan is allowed to throw away, and what a change actually reaches.
  *
- * Pure functions. The model decides *which* stages a correction invalidated --
- * that is the judgment L6 exists for. What it may not decide is whether a key
- * can be discarded at all, because those rules are the store's lifecycle and a
- * wrong answer there loses an itinerary or a decision the person made.
+ * Pure functions. The model decides *what changed* -- that is the judgment L6
+ * exists for. What it does not decide is which stages a given change reaches,
+ * or whether a key may be discarded at all: those are the dependency graph and
+ * the store's lifecycle, and a wrong answer loses an itinerary or a decision.
  *
  * Spec section 8a states the rules; this file is them.
  */
@@ -12,21 +12,94 @@
 import { classify } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 
-export const STAGES = ['L2.0', 'L2.1', 'L3', 'L4', 'L5'] as const;
+/**
+ * Only these can be re-run. L1 is absent because an itinerary change is a new
+ * trip, and L2 is absent because re-running research means appending records
+ * under a new `as_of` -- a refresh, which is `npm run resume`, not something a
+ * re-plan does silently.
+ */
+export const STAGES = ['L3', 'L4', 'L5'] as const;
 export type ReplanStage = (typeof STAGES)[number];
 
-/**
- * L1 is deliberately absent. A change to the itinerary itself is a new trip,
- * not a re-plan, and META/LEG/DAY are write-once.
- */
 export function isReplannable(stage: string): stage is ReplanStage {
   return (STAGES as readonly string[]).includes(stage);
 }
 
+/**
+ * What a change reaches. This is the distinction that used to be missing: an
+ * L2.1 finding was treated as one thing, so a confirmed washing machine forced
+ * the whole profile to regenerate. Laundry changes how many; inclusions change
+ * whether the day needs it at all. Those are different blast radii and the
+ * finding knows which it is.
+ */
+export const FINDING_EFFECTS = ['demand', 'netting', 'quantities', 'sourcing'] as const;
+export type FindingEffect = (typeof FINDING_EFFECTS)[number];
+
+export const EFFECT_NOTES: Record<FindingEffect, string> = {
+  demand: 'what a day requires changed, so the profile has to be regenerated',
+  netting: 'what a leg supplies changed, so the profile has to subtract a different set',
+  quantities: 'how many to carry changed, never whether the day needs it -- arithmetic only',
+  sourcing: 'where or whether to buy or rent changed -- dispositions only, arithmetic only',
+};
+
+const EFFECT_STAGES: Record<FindingEffect, ReplanStage[]> = {
+  demand: ['L3', 'L4', 'L5'],
+  netting: ['L3', 'L4', 'L5'],
+  quantities: ['L4', 'L5'],
+  sourcing: ['L4', 'L5'],
+};
+
+/**
+ * Topic prefix to effect. Longest match wins, and an unrecognised topic is
+ * conservative: it reaches everything, because a change nobody classified is
+ * not a change nobody has to act on.
+ */
+const TOPIC_EFFECTS: { prefix: string; effects: FindingEffect[] }[] = [
+  // L2.0. Conditions are demand facts: they change what the day asks for.
+  { prefix: 'conditions', effects: ['demand'] },
+  // L2.1. Supply facts, and they do not all reach the same place.
+  { prefix: 'logistics:laundry', effects: ['quantities'] },
+  { prefix: 'logistics:inclusions', effects: ['netting'] },
+  { prefix: 'logistics:supplied', effects: ['netting'] },
+  { prefix: 'logistics:equipment', effects: ['netting'] },
+  { prefix: 'logistics:rental', effects: ['sourcing'] },
+  { prefix: 'logistics:retail', effects: ['sourcing'] },
+  { prefix: 'logistics:storage', effects: ['sourcing'] },
+  // A desk and call-grade wifi are requirements of the room, so they change
+  // what the day needs rather than how much of it.
+  { prefix: 'logistics:accommodation', effects: ['demand'] },
+  { prefix: 'logistics:work', effects: ['demand'] },
+];
+
+export function effectsForTopic(topic: string): FindingEffect[] {
+  const key = topic.toLowerCase();
+  let best: { prefix: string; effects: FindingEffect[] } | undefined;
+  for (const row of TOPIC_EFFECTS) {
+    if (key.startsWith(row.prefix) && (!best || row.prefix.length > best.prefix.length)) {
+      best = row;
+    }
+  }
+  // Unknown topic: assume the worst rather than quietly reaching less far.
+  return best ? best.effects : [...FINDING_EFFECTS];
+}
+
+/** A decision's resolves block, in the same terms. */
+export function effectsForDecisionField(field: string): FindingEffect[] {
+  return field === 'laundry_access' ? ['quantities'] : [...FINDING_EFFECTS];
+}
+
+export function stagesForEffects(effects: FindingEffect[]): ReplanStage[] {
+  const set = new Set<ReplanStage>();
+  for (const e of effects) for (const s of EFFECT_STAGES[e] ?? []) set.add(s);
+  return STAGES.filter((s) => set.has(s));
+}
+
+export function stagesForTopics(topics: string[]): ReplanStage[] {
+  return stagesForEffects(topics.flatMap(effectsForTopic));
+}
+
 /** Stages that must re-run if the named one does. Downstream, in order. */
 const DOWNSTREAM: Record<ReplanStage, ReplanStage[]> = {
-  'L2.0': ['L3', 'L4', 'L5'],
-  'L2.1': ['L3', 'L4', 'L5'],
   L3: ['L4', 'L5'],
   L4: ['L5'],
   L5: [],
@@ -34,8 +107,8 @@ const DOWNSTREAM: Record<ReplanStage, ReplanStage[]> = {
 
 /**
  * Re-running a stage without re-running what depends on it leaves the plan
- * internally inconsistent, which is worse than not re-running at all: the
- * numbers would be from one profile and the profile from another.
+ * internally inconsistent: the numbers from one profile and the profile from
+ * another.
  */
 export function withDownstream(stages: ReplanStage[]): ReplanStage[] {
   const set = new Set<ReplanStage>();
@@ -52,19 +125,25 @@ export interface InvalidationPlan {
   toDrop: string[];
   /** Keys asked for that must not be dropped, with the reason. */
   refused: { key: string; reason: string }[];
+  /** How each named topic was classified, for the record. */
+  effects: { topic: string; effects: FindingEffect[] }[];
 }
 
 /**
  * Work out what would happen, without doing it. The refusals are as useful as
- * the drops: they are what gets handed back to the model as a repair
- * instruction when it asks for something it may not have.
+ * the drops: they are what gets handed back as a repair instruction.
  */
 export function planInvalidation(
   store: TripStore,
   requestedStages: string[],
   requestedKeys: string[],
+  changedTopics: string[] = [],
 ): InvalidationPlan {
-  const stages = withDownstream(requestedStages.filter(isReplannable));
+  const effects = changedTopics.map((topic) => ({ topic, effects: effectsForTopic(topic) }));
+  const fromTopics = stagesForTopics(changedTopics);
+  const explicit = requestedStages.filter(isReplannable);
+  const stages = withDownstream([...new Set([...fromTopics, ...explicit])]);
+
   const toDrop: string[] = [];
   const refused: { key: string; reason: string }[] = [];
 
@@ -108,12 +187,15 @@ export function planInvalidation(
   for (const key of store.keys()) {
     if (classify(key) !== 'regenerable') continue;
     if (toDrop.includes(key)) continue;
-    const regeneratedBy =
-      key.endsWith('#PROFILE') ? 'L3' : key.includes('#REQUIREMENT#') || key.endsWith('#MATCH') ? 'L4' : undefined;
+    const regeneratedBy = key.endsWith('#PROFILE')
+      ? 'L3'
+      : key.includes('#REQUIREMENT#') || key.endsWith('#MATCH')
+        ? 'L4'
+        : undefined;
     if (regeneratedBy && stages.includes(regeneratedBy as ReplanStage)) toDrop.push(key);
   }
 
-  return { stages, toDrop, refused };
+  return { stages, toDrop, refused, effects };
 }
 
 export function applyInvalidation(store: TripStore, plan: InvalidationPlan): number {

@@ -216,6 +216,23 @@ L6 is a loop. Each pass:
 
 **The model owns step 3.** No table maps user responses to stage sets. The dependency graph is real but the mapping from an arbitrary statement to a position in it is not enumerable, which is exactly the condition where a model earns its place. Same test as L2: if you can predict which stages a given correction will re-run, it is a script with a model inside it.
 
+### What a change reaches
+
+L6 names **what changed**, not which stages to run. Which stages a change reaches is a property of the finding, not of the branch that produced it — because one branch produces changes with different blast radii.
+
+| Effect | Reaches | Example topic |
+|---|---|---|
+| `demand` — what a day requires changed | L3, L4, L5 | `conditions:*`, `logistics:accommodation` |
+| `netting` — what a leg supplies changed | L3, L4, L5 | `logistics:inclusions` |
+| `quantities` — how many, never whether | L4, L5 | `logistics:laundry` |
+| `sourcing` — where or whether to buy | L4, L5 | `logistics:rental`, `logistics:retail` |
+
+**L2.1 is the reason this exists.** Treating a research branch as one thing made a confirmed washing machine force the whole profile to regenerate. Laundry changes how many of a garment to carry and never whether the day calls for it; supplied equipment changes what the profile must subtract, so it does reach L3. Same branch, different reach — and the first real L6 pass reasoned that out correctly, then had the coarse rule override it and churn 862 profile entries into 599 for $3.17.
+
+An unrecognised topic reaches everything. A change nobody classified is not a change nobody has to act on.
+
+**L2.0 and L2.1 are not re-runnable from a re-plan.** Research is append-only, so re-running it means appending under a new `as_of` — a refresh, which is the `resume` entrypoint, not something a correction does silently. L6 says a topic changed; it does not go and re-research it.
+
 ### Invalidation rules the model must respect
 
 These are constraints on the decision, not a substitute for it. They restate §9's key lifecycle from the loop's side:

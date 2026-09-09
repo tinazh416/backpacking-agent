@@ -25,7 +25,13 @@
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { loadPrompt } from '../prompts.js';
-import { applyInvalidation, planInvalidation, STAGES } from '../l6/invalidate.js';
+import {
+  applyInvalidation,
+  EFFECT_NOTES,
+  effectsForTopic,
+  planInvalidation,
+  STAGES,
+} from '../l6/invalidate.js';
 import type { ReplanStage } from '../l6/invalidate.js';
 import { classify } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
@@ -95,6 +101,19 @@ export async function runL6(
     instructions: 'Decide what a correction invalidated and re-run only that.',
     tools: [
       tool(
+        'classify_topic',
+        'What a research topic touches, and therefore how far a change to it reaches. Check before deciding if you are unsure.',
+        { topic: z.string().min(1) },
+        async (args) => {
+          toolCalls++;
+          const e = effectsForTopic(args.topic);
+          return text(
+            `${args.topic} -> ${e.join(', ')}\n` +
+              e.map((x) => `  ${x}: ${EFFECT_NOTES[x]}`).join('\n'),
+          );
+        },
+      ),
+      tool(
         'read_state_summary',
         'What is in trip state now, by key kind, with each key lifecycle. Read before deciding.',
         {},
@@ -117,16 +136,24 @@ export async function runL6(
       ),
       tool(
         'replan',
-        'Invalidate what the answers made stale and re-run the stages you choose. Downstream stages are added automatically. Write-once, append-only and human-authored keys are refused.',
+        'Say what changed and re-run what that reaches. Name the changed topics and the stages follow from what those topics touch; downstream stages are added automatically. Write-once, append-only and human-authored keys are refused.',
         {
           reasoning: z
             .string()
             .min(1)
-            .describe('What the answers invalidated, and why these stages and not others.'),
+            .describe('What the answers invalidated, and why this reaches where it does and no further.'),
+          changed_topics: z
+            .array(z.string())
+            .default([])
+            .describe(
+              'Research topics whose content changed, e.g. logistics:laundry, logistics:inclusions, conditions:temperature. What a topic touches decides which stages run: laundry changes how many, inclusions change what the day needs at all.',
+            ),
           stages: z
             .array(z.enum(STAGES))
-            .min(1)
-            .describe('The smallest set that has to run again. L1 is not available: an itinerary change is a new trip.'),
+            .default([])
+            .describe(
+              'Stages to force in addition to whatever the topics imply. Usually leave empty and let the topics decide. Only L3, L4 and L5: L1 is a new trip, and re-running research is a refresh, not a re-plan.',
+            ),
           invalidate_keys: z
             .array(z.string())
             .default([])
@@ -134,11 +161,18 @@ export async function runL6(
         },
         async (args) => {
           toolCalls++;
-          const plan = planInvalidation(store, args.stages, args.invalidate_keys ?? []);
+          const plan = planInvalidation(
+            store,
+            args.stages ?? [],
+            args.invalidate_keys ?? [],
+            args.changed_topics ?? [],
+          );
 
           if (plan.stages.length === 0) {
             return errorText(
-              'replan: no runnable stage in that list. L1 is not re-runnable -- a change to the itinerary itself is a new trip, not a re-plan.',
+              'replan: nothing to re-run. Name at least one changed_topic, or a stage from L3, L4, L5. ' +
+                'L1 is not re-runnable -- a change to the itinerary itself is a new trip -- and re-running ' +
+                'research is a refresh under a new as_of, which is not something a re-plan does.',
             );
           }
 
@@ -153,14 +187,22 @@ export async function runL6(
           });
           decided = true;
 
+          const effectText =
+            plan.effects.length > 0
+              ? '\n\nHow those topics were classified:\n' +
+                plan.effects
+                  .map((e) => `  ${e.topic} -> ${e.effects.join(', ')}`)
+                  .join('\n')
+              : '';
+
           const refusalText =
             plan.refused.length > 0
-              ? `\n\nRefused, and they stay as they are:\n` +
+              ? '\n\nRefused, and they stay as they are:\n' +
                 plan.refused.map((r) => `  ${r.key}: ${r.reason}`).join('\n')
               : '';
 
           return text(
-            `Re-ran ${plan.stages.join(', ')}. ${dropped} key(s) dropped and regenerated.\n\n${summary}${refusalText}`,
+            `Re-ran ${plan.stages.join(', ')}. ${dropped} key(s) dropped and regenerated.\n\n${summary}${effectText}${refusalText}`,
           );
         },
       ),
@@ -174,8 +216,9 @@ export async function runL6(
     'What they said:',
     ...triggers.map((t) => `  Q: ${t.question}\n  A: ${t.answer}`),
     '',
-    'Read the state summary, then call replan once with the smallest set of stages',
-    'that genuinely has to run again, and say why those and not the others.',
+    'Read the state summary, then call replan once, naming the topics whose content',
+    'actually changed. What those topics touch decides which stages run -- you do',
+    'not have to work the stage list out yourself, and usually should not.',
     '',
     'If nothing they said invalidates anything, do not call replan. Say so instead.',
     'Re-running everything is always correct and always wasteful; deciding what can',
@@ -188,7 +231,11 @@ export async function runL6(
       model: MODEL,
       systemPrompt: loadPrompt('L6'),
       mcpServers: { l6: server },
-      allowedTools: ['mcp__l6__read_state_summary', 'mcp__l6__replan'],
+      allowedTools: [
+        'mcp__l6__read_state_summary',
+        'mcp__l6__classify_topic',
+        'mcp__l6__replan',
+      ],
       settingSources: [],
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,

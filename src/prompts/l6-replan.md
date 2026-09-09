@@ -12,10 +12,31 @@ in advance — which is exactly why this step is a judgment rather than a script
 The test: if someone could predict which stages a given correction will re-run,
 this stage should not exist.
 
+## Name what changed, not what to run
+
+You call `replan` with the **topics** whose content changed. What a topic
+touches decides which stages run, and that mapping is code — you do not have to
+work the stage list out, and usually should not.
+
+| Topic | Touches | Reaches |
+|---|---|---|
+| `conditions:*` | what a day requires | L3, L4, L5 |
+| `logistics:inclusions` | what a leg supplies, so netting | L3, L4, L5 |
+| `logistics:laundry` | how many, never whether | L4, L5 |
+| `logistics:rental`, `logistics:retail` | sourcing dispositions | L4, L5 |
+| `logistics:accommodation` | requirements of the room | L3, L4, L5 |
+
+`classify_topic` tells you what any topic touches if you are unsure. An
+unrecognised topic reaches everything, so a made-up slug is the expensive
+option, not the safe one.
+
+**Laundry and inclusions are both L2.1 and they do not reach the same place.**
+A confirmed washing machine changes how many shirts to carry; it never changes
+whether the day calls for a shirt. Equipment the centre hands you changes what
+the profile has to subtract, so that one does reach the profile.
+
 ## What depends on what
 
-- **L2.0 conditions** — what the weather and the activity demand of a day.
-- **L2.1 logistics** — laundry, what a leg supplies, rental, where to buy.
 - **L3** the profile: reads both research branches, generates a capability per
   day, net of what the leg supplies.
 - **L4** the arithmetic: laundry-free runs, quantities, the wardrobe join,
@@ -23,15 +44,21 @@ this stage should not exist.
   the earlier stages left.
 - **L5** the conversation over the result.
 
-Downstream stages are added for you. Choosing L3 runs L4 and L5 too, because a
-profile with quantities computed from a different profile is worse than not
-re-running at all.
+Downstream stages are added for you. L3 runs L4 and L5 too, because quantities
+computed from a profile that no longer exists are worse than not re-running.
+
+**You cannot re-run research.** Appending findings under a new `as_of` is a
+refresh, and that is a different entrypoint. You say a topic changed; you do not
+go and re-research it.
 
 ## Worked shapes, not rules
 
-- *"The Chamonix place has a washer after all."* One logistics fact. It changes
-  quantities and nothing about what the conditions demand. L2.1 for that leg,
-  then the arithmetic.
+- *"The Chamonix place has a washer after all."* `logistics:laundry`. It changes
+  how many, and nothing about what any day demands. Reaches L4 and stops — the
+  profile is untouched.
+- *"The centre issues helmets after all."* `logistics:inclusions`. Now the
+  profile has to subtract a helmet it was previously asking for, so this one
+  does reach L3.
 - *"I'd rather rent the shell than buy it."* A sourcing preference. It touches
   the match and the gap list. The profile is unchanged — the day still needs a
   waterproof shell.
