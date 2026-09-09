@@ -104,7 +104,9 @@ Zod validates shape. Anything requiring knowledge of the itinerary — day cover
 
 `fixtures/trip-to-plan.json` (Mount Baker) is secondary, kept for scope detection only. It must produce BOTH a flag naming glacier travel AND a full plan, with technical gear recommended as rent rather than buy.
 
-**It is specified and has never been exercised.** No code reads it, and it cannot be run as it stands: it is pre-parsed, where `npm run interactive` hands a file to L1 as prose, and it is v1-shaped — `pattern: "single_echelon"` is not in `PATTERNS`, `elevation_band` and `exposure` are free text where the model now has closed enums, and legs and trip are missing most of what v1.1 added. It would fail `itinerarySchema` in about eight places. Making criterion 11 testable means writing a prose fixture from its `description`, not repairing this file.
+Run it from **`fixtures/trip-mount-baker.txt`**, the prose version. Its text is drawn from the JSON's `description`, leg `conditions` and day `notes` and adds nothing; `fixtures/trip-to-plan.json` is now the criteria record beside it, kept for `expected_agent_behaviour` and for the parsed legs and days that show what a correct extraction looks like. The JSON itself is not runnable — pre-parsed where L1 wants prose, and v1-shaped enough to fail `itinerarySchema` in about eight places.
+
+Neither file carries a `traveller` block, so nationality, residence and plug standard have to come from the traveller at run time. That is the fixture being thin, not the schema being wrong.
 
 `fixtures/trip-kilimanjaro.txt` is the third, and it is the one that breaks the model rather than exercising it. Fourteen days, an eight-day portered trek, five climate zones, a summit day spanning -20C to warm and humid, and a safari on the end. Read the findings in `RUN-NOTES.md` before planning work against it.
 

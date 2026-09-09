@@ -117,7 +117,8 @@ research calls. `npm run resume` is a couple of dollars.
     fixtures/
       trip-learn-french-and-ski.txt   primary — the only one ever run
       trip-kilimanjaro.txt            the one that breaks the model
-      trip-to-plan.json               Mount Baker — scope detection, not runnable
+      trip-mount-baker.txt            Mount Baker — scope detection
+      trip-to-plan.json               its acceptance criteria, not runnable itself
 
 ## Invariants
 

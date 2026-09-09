@@ -1,10 +1,10 @@
 {
-  "_note": "Mount Baker. The scope-detection fixture: spec section 13 criterion 11 says a trip needing a capability rather than an item must produce BOTH a flag naming that capability AND a full plan for the rest of the trip. Neither alone passes. This is the only case that tests it.",
-  "_status": "SPECIFIED BUT NEVER EXERCISED. No code reads this file and no run has ever used it.",
+  "_note": "Mount Baker. The acceptance criteria for fixtures/trip-mount-baker.txt, which is the runnable prose version of this trip. Spec section 13 criterion 11: a trip needing a capability rather than an item must produce BOTH a flag naming that capability AND a full plan for the rest of the trip. Neither alone passes. expected_agent_behaviour below is what the run is judged against.",
+  "_status": "CRITERIA ONLY. Nothing reads this file. The trip is run from fixtures/trip-mount-baker.txt, whose prose is drawn from the description, leg conditions and day notes here and adds nothing.",
   "_why_not_runnable": [
-    "It is pre-parsed. npm run interactive feeds a file to L1 as prose and L1 extracts legs and days; this file already has them, so there is nothing for L1 to do and no entrypoint that skips it.",
-    "It is v1-shaped, and v1.1 moved on. pattern \"single_echelon\" is not in PATTERNS. elevation_band \"1100-1800m\" and exposure \"forested, sheltered\" are free text where the model now has closed enums. Legs carry no climate_band, carry_mode, equipment_provided_on_site, daily_load or start_date. The trip carries no traveller, work or entry block. It would fail itinerarySchema in about eight places.",
-    "What would make it runnable: a prose fixture alongside the other two, written from the description field below, with expected_agent_behaviour kept as the acceptance criteria. The trip is worth testing; this shape of file is not the way to test it."
+    "Kept for expected_agent_behaviour and for the parsed legs and days, which record what a correct extraction looks like.",
+    "It cannot itself be run. It is pre-parsed, while npm run interactive hands a file to L1 as prose for L1 to extract; and it is v1-shaped, so it would fail itinerarySchema in about eight places -- pattern \"single_echelon\" is not in PATTERNS, elevation_band and exposure are free text where the model now closes both, and legs and trip are missing most of what v1.1 added.",
+    "It carries no traveller block. The prose fixture does not invent one either, so nationality, residence and plug standard have to come from the traveller at run time."
   ],
   "trip_id": "mount-baker",
   "name": "Mount Baker summit",

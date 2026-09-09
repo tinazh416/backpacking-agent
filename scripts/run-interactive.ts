@@ -38,17 +38,26 @@ async function main(): Promise<void> {
     }
   }
 
-  // Without a TTY and without scripted answers, every question defers and L1
-  // stops rather than guessing at bag capacity. That is intended, not a limit.
+  // PACKING_ANSWER_ALL answers every unscripted question with one canned string.
+  // A test affordance: L1 and L5 invent their own question_ids, so there is no
+  // way to script them ahead of time. Same flag resume.ts takes.
+  const answerAll = process.env.PACKING_ANSWER_ALL;
+  if (answerAll) console.log('PACKING_ANSWER_ALL is set: every unscripted question gets a canned answer.');
+
+  // Without a TTY and without answers, every question defers and L1 stops rather
+  // than guessing at bag capacity. That is intended, not a limit.
   const interactive = process.stdin.isTTY === true;
-  if (!interactive && !scripted) {
+  if (!interactive && !scripted && !answerAll) {
     console.log('stdin is not a TTY: questions defer, and L1 will stop rather than assume.');
   }
 
   const outcome = await runPipeline({
     tripText,
     tripId: basename(fixture).replace(/\.txt$/, ''),
-    asker: interactive || scripted ? terminalAsker({ scripted }) : deferAllAsker,
+    asker:
+      interactive || scripted || answerAll
+        ? terminalAsker({ scripted, ...(answerAll ? { answerAll } : {}) })
+        : deferAllAsker,
   });
 
   console.log(outcome.report);
