@@ -71,7 +71,7 @@ persisted after every stage, so a rerun does not re-pay for research:
     npm run resume <tripId>              # L3 → L4 → L5 → L6 off stored research
     npm run resume <tripId> --l4-only    # just the arithmetic and the conversation
 
-    npm test          # 109 tests
+    npm test          # 117 tests
     npm run typecheck
 
 A full run on the France fixture costs roughly $20, most of it L2's twelve
@@ -108,7 +108,7 @@ research calls. `npm run resume` is a couple of dollars.
     scripts/
       run-interactive.ts  the pipeline, end to end
       resume.ts           the refresh path: L3–L6 off stored research
-    tests/                laundry, sizing, invalidate, inventory
+    tests/                laundry, sizing, invalidate, inventory, contingency
     specs/
       spec-v1.1.md        the spec
       spec-v2.md          deferred scope
@@ -173,11 +173,21 @@ what is owned plus everything the gap list says to acquire — not against what 
 already in the bag. Gap items with no comparable owned item are counted and
 reported rather than given an invented weight.
 
-Two rules are stated in `CLAUDE.md` and **not** enforced here. `contingency` is
-declared on two slots and read by nothing: no rule cuts for weight, so it is
-vacuously satisfied rather than implemented. And `conflicts_with` is recorded on
-research findings and surfaced for laundry only; other contradictions are stored
-but nothing acts on them.
+Two rules are stated in `CLAUDE.md` and **not** enforced here.
+
+`contingency` is declared on two slots and read by nothing: no rule cuts for
+weight, so it is vacuously satisfied rather than implemented.
+`tests/contingency.test.ts` is a tripwire for exactly that. It asserts the
+behaviour the rule implies — over capacity the overage is stated, every
+contingency slot holds full quantity, every contingency item stays assigned, its
+weight is still counted, and nothing downgrades its necessity because it
+probably will not be needed. It passes vacuously today and starts failing the
+moment weight-based cutting is added without exempting contingency first.
+Checked by injecting a naive trim: three tests fail with `first_aid_kit was
+dropped from the requirements`.
+
+`conflicts_with` is recorded on research findings and surfaced for laundry only;
+other contradictions are stored but nothing acts on them.
 
 ## Access paths
 
