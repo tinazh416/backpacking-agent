@@ -1,10 +1,22 @@
-# Packing agent
+# Backpacking agent
 
-Plans what to pack for long-stay travel out of one bag — weeks or months, usually
-with a base, usually with a study, work or social component alongside whatever
-hiking or instructed sport is in the middle. It researches the conditions and the
-logistics itself, derives quantities from arithmetic rather than judgment, matches
-them against what you already own, and then argues with you about the result.
+Backpacking here means living out of one bag for weeks or months — actually
+living somewhere, not visiting. Meeting people, learning the language, studying
+or working. Hiking is sometimes part of it, not the point.
+
+**This is not a hiking planner**, and that distinction drives most of the
+requirements. A terrain model gives you elevation, shells and layers. It has no
+concept of a garment you can take a video call in, or one you can wear to a
+family Christmas, or the fact that neither can be improvised abroad in the right
+size. Those are the requirements people actually notice missing, and they are
+why `professional`, `professional_remote` and `social_evening` are activity
+types alongside `ski_resort_day`.
+
+The system researches conditions and logistics itself, derives quantities from
+arithmetic rather than judgment, matches them against what you already own, and
+then argues with you about the result.
+
+The spec was written before any code existed.
 
 ## Six stages
 
@@ -23,10 +35,6 @@ Five in the pipeline, plus a loop around it.
 L4 is deliberately model-free. Quantities are arithmetic and matching is a join,
 and both have to be right every time. If L4 ever seems to need a model, the
 attribute vocabulary is too loose — that is what to fix.
-
-L6 is the same split from the other side: the model names the topics a
-correction touched, and code maps those to stages and refuses to drop anything
-write-once, append-only or human-authored.
 
 ## Two things it actually did
 
@@ -69,15 +77,239 @@ persisted after every stage, so a rerun does not re-pay for research:
 A full run on the France fixture costs roughly $20, most of it L2's twelve
 research calls. `npm run resume` is a couple of dollars.
 
-## Where things are
+## File layout
 
-- `specs/spec-v1.1.md` — the spec. §7 architecture, §8a the re-plan loop, §9 the
-  data model and every closed vocabulary, §10 the rules, §13 acceptance criteria.
-- `CLAUDE.md` — the rules that are easy to violate while writing plausible code.
-- `RUN-NOTES.md` — what each stage actually did, every defect found by running
-  it, and what the spec got wrong.
-- `BUILD.md` — build order and what "done" means.
-- `src/prompts/*.md` — system prompts, loaded at runtime. Edit the markdown.
+    src/
+      types.ts            every closed vocabulary and record shape. Authoritative.
+      schemas.ts          Zod for every model-produced payload. Shape only.
+      prompts.ts          loads src/prompts/*.md at startup
+      orchestrator.ts     L1 → L2 → L3 → L4 → L5, then L6 around all of it
+      asker.ts            puts a question to the terminal; defers with no TTY
+      store/
+        keys.ts           key builders, and classify() — the lifecycle of a key
+        store.ts          one JSON file per trip; refuses lifecycle violations
+      tools/
+        handlers.ts       every tool handler and its validation
+        registry.ts       lane documentation (see Access paths — not wired)
+      stages/             l1 l2 l3 l4 l5 l6 — one file each
+      l2/pool.ts          bounded fan-out: concurrency, budget, spawn depth
+      l4/
+        laundry.ts        laundry resolution and the dry-run calculations
+        sizing.ts         wears between washes, replaceability fallbacks
+        match.ts          demand, quantities, the wardrobe join, dispositions
+        inventory.ts      applies inventory decisions over wardrobe.json
+        decisions.ts      reads the resolves union; the only place it narrows
+        weight.ts         carried, projected, peak daily carry
+        l5/render.ts      the plan as terminal text
+        l6/
+          invalidate.ts   what a change reaches, and what may be dropped
+          runner.ts       the callback L6 re-runs stages through
+      prompts/            l1-extract, l2-attire, l2-logistics, l3-profile,
+                          l5-iterate, l6-replan
+    scripts/
+      run-interactive.ts  the pipeline, end to end
+      resume.ts           the refresh path: L3–L6 off stored research
+    tests/                laundry, sizing, invalidate, inventory
+    specs/
+      spec-v1.1.md        the spec
+      spec-v2.md          deferred scope
+      wardrobe.json       what the traveller owns, and which slots each item answers
+      trip-itineraries.md five past trips the vocabularies were derived from
+      trip-to-plan.json   Mount Baker — scope-detection fixture
+    fixtures/
+      trip-learn-french-and-ski.txt   primary
+      trip-kilimanjaro.txt            the one that breaks the model
+
+## Invariants
+
+From `CLAUDE.md`, which exists because these are easy to violate while writing
+plausible-looking code.
+
+- **`activity_type` is a list, never one value.** A weekday on a study exchange
+  is `["study","city"]` and often carries `social_evening`.
+- **The vocabularies are not invented.** They come from six real trips. Adding a
+  value should mean a real leg needed it, not that the taxonomy looked gappy.
+- **Netting comes before requirements.** What a leg supplies is subtracted
+  before L3 generates anything. This is the one rule whose violation produces a
+  *wrong* answer rather than a missing one.
+- **Quantities are arithmetic, never judgment.** From the longest laundry-free
+  run across leg boundaries, plus a buffer. Never from trip length, never from a
+  model. A prompt that asks for a count is a bug.
+- **`possible` is not `occasional`**, and L1 may write only `possible` or `none`
+  — confirming a machine exists is a finding, and findings are L2.1's.
+- **L3 is wardrobe-agnostic.** Slots name a function, never a product, never a
+  count. It has no wardrobe tool, so it cannot look.
+- **L4 never calls a model.**
+- **Six stages, no subagents.** L5 is the only stage that may spawn; L6
+  re-invokes existing entrypoints.
+- **Never trust a call's final message about what it wrote.** Re-read the store.
+
+## Rules L4 enforces in code
+
+Read from `src/l4/`, in the order they apply.
+
+**Sourcing dispositions** (`match.ts`), first match wins:
+
+1. A `gap_disposition` decision — the traveller's own call, outranking everything below.
+2. A `slot_assignment` of `null` → `accept_risk`; they decided it stays unfilled.
+3. `replaceable_locally: "no"` → `buy_before`, regardless of cost or weight.
+4. `rentable_locally: "easy"` **and needed on one leg only** → `rent`.
+5. `replaceable_locally: "easy"` → `buy_en_route`, with a sourcing window.
+6. Otherwise → `buy_before`.
+
+**The join** (`match.ts`): candidates score by position in an item's `satisfies`
+list, threshold `0.5`. An item already committed to one slot cannot answer
+another at full quantity — one shirt is one shirt. Slots marked `not_carried`
+(a desk, call-grade wifi) never become gaps; they go to an accommodation list.
+
+**Quantities** (`sizing.ts`, `match.ts`): `ceil(days needing it inside its own
+dry run / wears between washes) + 1`. Floored at one for anything the profile
+asks for at all. The run is per slot, not per trip.
+
+**Escalation** (`match.ts`): a shortfall on an `A`-tier item or a `required`
+capability is recorded as an escalation rather than quietly absorbed.
+
+**Weight** (`weight.ts`): capacity is checked against **projected** weight —
+what is owned plus everything the gap list says to acquire — not against what is
+already in the bag. Gap items with no comparable owned item are counted and
+reported rather than given an invented weight.
+
+Two rules are stated in `CLAUDE.md` and **not** enforced here. `contingency` is
+declared on two slots and read by nothing: no rule cuts for weight, so it is
+vacuously satisfied rather than implemented. And `conflicts_with` is recorded on
+research findings and surfaced for laundry only; other contradictions are stored
+but nothing acts on them.
+
+## Access paths
+
+There are two, and they are not interchangeable.
+
+**The model goes through MCP tools**, scoped per stage and validated on the way
+in. Each stage builds its own server and passes an explicit `allowedTools`:
+
+| Stage | Tools |
+|---|---|
+| L1 | `ask_user`, `write_itinerary` |
+| L2.0 / L2.1 | `WebSearch`, `WebFetch`, `write_research` |
+| L3 | `read_itinerary`, `read_research`, `write_profile` |
+| L4 | *(none — it calls no model)* |
+| L5 | `read_plan`, `read_wardrobe`, `ask_user`, `classify_statement`, `record_open_statement`, `record_decision` |
+| L6 | `read_state_summary`, `classify_topic`, `replan` |
+
+The absences are the enforcement. L3 cannot see the wardrobe because there is no
+tool for it. L2 cannot spawn because `Task` is not in the list, which is what
+"spawn depth 0" means in practice.
+
+Validation is layered: Zod checks shape, and the handler checks everything that
+needs to know the trip — day coverage, leg contiguity, whether a finding names a
+leg L1 never declared, whether a profile asks for equipment the leg supplies. A
+handler error is returned to the model as a tool result, so the error text is
+written as a repair instruction.
+
+**The orchestrator uses the store directly.** It reads and writes keys, flushes
+after each stage, and hands stages what they need. The store refuses lifecycle
+violations from either path: write-once keys cannot be rewritten, append-only
+keys cannot be overwritten.
+
+`src/tools/registry.ts` documents the lanes but is currently unreferenced — the
+`allowedTools` arrays are what actually enforce them, and the two have drifted.
+
+## Research regimes
+
+Every finding carries `source`, `as_of` and a per-day `confidence`.
+
+`climatology` is what a place is usually like. `forecast` is what it will be
+like, and only exists inside forecast range. The distinction changes what L3
+does with it: climatology supports wider optionality, a forecast lets the plan
+commit. Mislabelling one as the other makes the plan commit on a guess, so
+`write_research` rejects a `forecast` label on a leg more than 14 days after its
+`as_of` and tells the caller to mark it climatology and lower confidence
+instead.
+
+The France trip is 74 days out, so every one of its 331 findings came back
+`climatology`, correctly, and enforced rather than trusted.
+
+`as_of` is why research is **append-only**. Re-running research adds a record
+under a later date; it never overwrites one, so the prior finding stays readable
+and you can see what changed and when. That is also why the refresh path exists:
+near departure, re-run L2 alone against existing state and let L3–L5 recompute
+off fresh research without re-parsing or re-asking anything. `npm run resume` is
+that path, and it earned its place the first time L3 hit a session limit after
+L2 had already spent $15.
+
+A re-plan deliberately cannot re-run research. Appending under a new `as_of` is
+a refresh, not something a correction does silently.
+
+## Decision targets
+
+A decision has two halves: prose for the person, and `resolves` for the
+arithmetic. Without `resolves` it is inert — the traveller watches it be
+acknowledged and nothing changes.
+
+| `target` | Settles | Overrides | Reaches |
+|---|---|---|---|
+| `leg_field` | a fact about a leg (`laundry_access`) | research on the same field | quantities → L4, L5 |
+| `gap_disposition` | what to do about a short capability | the sourcing rules, **including no-substitute** | sourcing → L4, L5 |
+| `slot_assignment` | which owned item answers a slot, or `null` for unfilled | the match scoring | sourcing → L4, L5 |
+| `inventory_update` | what the traveller owns changed | **`specs/wardrobe.json`** | sourcing → L4, L5 |
+
+None of them reach L3, because none of them changes what a day demands. Every
+one outranks what L4 would otherwise conclude — a person who phoned the
+accommodation, or has decided to rent, or knows what is in their own cupboard,
+knows something the rules do not.
+
+An `acquired` item the wardrobe has never heard of must carry `attributes`
+including `satisfies`, or the handler refuses it: with no weight it vanishes
+from the capacity check, with no slots it answers no requirement. A statement
+that maps to no target at all becomes a `QUESTION#*` with `status: "open"` —
+because classifying something, finding no home for it and moving on is the same
+loss as never looking, with a step in front that resembles diligence.
+
+## What live runs taught
+
+Every one of these was found by running the thing, not by reading it. They are
+written up in full in `RUN-NOTES.md`.
+
+- **`boots` never matched `ski boots`.** Netting was string equality against a
+  free-text list, so ski boots survived into the requirements for three
+  all-inclusive weeks — the exact failure netting exists to prevent, arriving
+  through netting itself. Fixed by closing the slot vocabulary.
+- **`everyday_socks` came back at quantity zero** while the profile asked for
+  them on twenty days. Quantities were sized off the trip's single longest dry
+  run, so anything not needed inside that window scored nothing.
+- **A 22 kg plan reported 1.3 kg of spare room.** Capacity was checked against
+  owned weight only, ignoring the 117 units the gap list asked for.
+- **The plan recommended buying a video-call connection.** None of the five
+  dispositions apply to wifi.
+- **L5 asked the same question twice** under two different ids, because the
+  never-re-ask guard keyed on the identifier rather than the question.
+- **A confirmed washing machine regenerated the whole profile for $3.17**, right
+  after L6 had reasoned correctly that it should not. Blast radius was a
+  property of the branch instead of the finding.
+- **Decisions did not replay into L4** despite the spec saying they must. Three
+  were on file and none was actionable, because a decision was free text.
+- **Two contradictory laundry findings were settled by array order.**
+
+## Open decisions
+
+Numbers and thresholds that are in the code, doing work, and not validated by
+anything. Most are `spec-v1.1.md` §16.
+
+| | Currently | Where |
+|---|---|---|
+| Buffer on the laundry-free run | `+1` | `l4/sizing.ts` |
+| Match score cutoff | `0.5` | `l4/match.ts` |
+| Wears between washes, per slot | 1–7 by hand | `l4/sizing.ts` |
+| Question budget per session | `6` | `stages/l5.ts` |
+| Research fan-out concurrency | `3` | `stages/l2.ts` |
+| Per-call and total research budget | `$2` / `$18` | `stages/l2.ts` |
+| Forecast-range horizon | 14 days | `tools/handlers.ts` |
+
+Also unresolved: whether `equipment_provided_on_site` should be asserted by the
+user in L1 or researched by L2.1 (currently both, with conflicts recorded), and
+whether one garment can genuinely satisfy both `professional_remote` and
+`professional` — L4 should test that rather than assume it, but the attribute
+vocabulary cannot yet tell upper-body presentability from a full outfit.
 
 ## What is not built
 
