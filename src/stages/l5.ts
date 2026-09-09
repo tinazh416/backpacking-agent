@@ -9,7 +9,8 @@
  * on Windows terminals.
  */
 
-import type { Day, Gap, Leg, MatchResult, ProfileEntry, Question, StageResult, Trip } from '../types.js';
+import { slotLabel } from '../types.js';
+import type { Day, Gap, MatchResult, ProfileEntry, Question, StageResult, Trip } from '../types.js';
 import { isDayKey, legKey, metaKey, questionsPrefix } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 import { readLegs } from './l2.js';
@@ -46,7 +47,7 @@ export async function runL5(
   for (const leg of legs) {
     const supplied =
       leg.equipment_provided_on_site.length > 0
-        ? `supplies ${leg.equipment_provided_on_site.join(', ')}`
+        ? `supplies ${leg.equipment_provided_on_site.map(slotLabel).join(', ')}`
         : 'supplies nothing';
     out.push(
       `${leg.leg_id.padEnd(18)} ${leg.start_date}  ${String(leg.duration_days).padStart(2)}d  ` +
@@ -75,7 +76,7 @@ export async function runL5(
       out.push(`    ${day.date}  ${day.activity_type.join(' + ')}`);
       for (const e of entries) {
         const conf = e.confidence < 0.5 ? '  [low confidence]' : '';
-        out.push(`      ${e.necessity.padEnd(12)} ${e.capability_needed}${conf}`);
+        out.push(`      ${e.necessity.padEnd(12)} ${slotLabel(e.capability_needed)}${conf}`);
       }
     }
   }
@@ -86,7 +87,8 @@ export async function runL5(
   for (const r of match.requirements) {
     const run = r.longest_dry_run_days ? `, longest laundry-free run ${r.longest_dry_run_days}d` : '';
     const low = r.basis === 'stated-default' || r.confidence < 0.5 ? '  [low confidence]' : '';
-    out.push(`  ${String(r.qty_required).padStart(2)} x ${(r.slot_role ?? r.item_id ?? '?').padEnd(42)} basis ${r.basis}${run}${low}`);
+    const what = r.slot_role ? slotLabel(r.slot_role) : (r.item_id ?? '?');
+    out.push(`  ${String(r.qty_required).padStart(2)} x ${what.padEnd(42)} basis ${r.basis}${run}${low}`);
   }
 
   // --- gaps ------------------------------------------------------------------
@@ -104,7 +106,7 @@ export async function runL5(
     out.push(`\n  ${rec}`);
     for (const g of items) {
       const where = g.sourcing_window ? `  (buy on leg: ${g.sourcing_window})` : '';
-      out.push(`    ${g.capability_needed}${where}`);
+      out.push(`    ${slotLabel(g.capability_needed)}${where}`);
       out.push(`      ${g.reasoning}`);
     }
   }

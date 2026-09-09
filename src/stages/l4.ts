@@ -59,7 +59,7 @@ export async function runL4(
   const requirements: Requirement[] = [
     {
       trip_id: tripId,
-      slot_role: 'baselayer top',
+      slot_role: 'baselayer_top',
       qty_required: run.days > 14 ? 4 : 3,
       basis: 'laundry-cycle',
       longest_dry_run_days: run.days,
@@ -68,7 +68,7 @@ export async function runL4(
     },
     {
       trip_id: tripId,
-      slot_role: 'presentable upper body for video calls',
+      slot_role: 'presentable_top_video_call',
       qty_required: 2,
       basis: 'stated-default',
       rationale: 'STUB. Sized against work days, not against the number of professional days.',
@@ -76,7 +76,7 @@ export async function runL4(
     },
     {
       trip_id: tripId,
-      slot_role: 'power adapter for local outlets',
+      slot_role: 'power_adapter',
       qty_required: 1,
       basis: 'one-per-trip',
       rationale: 'STUB.',
@@ -87,27 +87,27 @@ export async function runL4(
   const gaps: Gap[] = [
     {
       trip_id: tripId,
-      capability_needed: 'waterproof shell, hood, taped seams',
+      capability_needed: 'waterproof_shell',
       recommendation: 'rent',
       reasoning: 'STUB. Needed on ski legs only and rents easily at the resort, so rent is preferred over buy.',
       sourcing_window: 'val-thorens',
     },
     {
       trip_id: tripId,
-      capability_needed: 'power adapter for local outlets',
+      capability_needed: 'power_adapter',
       recommendation: 'buy_en_route',
       reasoning: 'STUB. Trivially replaceable locally.',
       sourcing_window: 'chamonix',
     },
     {
       trip_id: tripId,
-      capability_needed: 'prescription medication',
+      capability_needed: 'prescription_medication',
       recommendation: 'buy_before',
       reasoning: 'STUB. replaceable_locally is "no", so this is buy_before regardless of cost.',
     },
     {
       trip_id: tripId,
-      capability_needed: 'helmet',
+      capability_needed: 'ski_helmet',
       recommendation: 'rent',
       reasoning: 'STUB. Whether this is a gap at all depends on the unanswered question about UCPA inclusions.',
       sourcing_window: 'val-thorens',

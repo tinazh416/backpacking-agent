@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { runPipeline } from '../src/orchestrator.js';
+import { deferAllAsker, terminalAsker } from '../src/asker.js';
 
 async function main(): Promise<void> {
   const fixture = process.argv[2] ?? 'fixtures/trip-learn-french-and-ski.txt';
@@ -22,9 +23,32 @@ async function main(): Promise<void> {
   const tripText = readFileSync(fixture, 'utf8');
   console.log(`fixture: ${fixture} (${tripText.length} chars)`);
 
+  // PACKING_ANSWERS is a JSON object of question_id -> answer. It exists so a
+  // run can be reproduced without a terminal; anything not listed is still
+  // asked, or deferred when there is no TTY to ask on.
+  let scripted: Record<string, string> | undefined;
+  if (process.env.PACKING_ANSWERS) {
+    try {
+      scripted = JSON.parse(process.env.PACKING_ANSWERS);
+      console.log(`scripted answers for: ${Object.keys(scripted!).join(', ')}`);
+    } catch {
+      console.error('PACKING_ANSWERS is not valid JSON. Expected {"question-id": "answer"}.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  // Without a TTY and without scripted answers, every question defers and L1
+  // stops rather than guessing at bag capacity. That is intended, not a limit.
+  const interactive = process.stdin.isTTY === true;
+  if (!interactive && !scripted) {
+    console.log('stdin is not a TTY: questions defer, and L1 will stop rather than assume.');
+  }
+
   const outcome = await runPipeline({
     tripText,
     tripId: basename(fixture).replace(/\.txt$/, ''),
+    asker: interactive || scripted ? terminalAsker({ scripted }) : deferAllAsker,
   });
 
   console.log(outcome.report);

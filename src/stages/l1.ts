@@ -1,320 +1,221 @@
 /**
- * L1 — trip text to legs and days.
+ * L1 — trip text to legs and days. REAL.
  *
- * STUB. Returns a hardcoded itinerary for the France fixture. No model call.
- * The real version is a single constrained call with a JSON schema plus an
- * elicitation turn; this exists so everything downstream has the right shape to
- * run against. See src/prompts/l1-extract.md for what the real one is told.
+ * A single constrained call with a JSON schema, in the main agent, plus an
+ * elicitation turn. Extraction, not research: the lane holds two tools and
+ * neither reaches the web or the wardrobe.
+ *
+ * What the model decides: how the prose divides into legs, which activity types
+ * each day carries, what a leg supplies, and what it needs to ask about.
+ *
+ * What code decides, because a prompt can be ignored and these produce wrong
+ * answers rather than missing ones:
+ *   - the closed vocabularies (Zod)
+ *   - day coverage, leg contiguity, date alignment (write_itinerary)
+ *   - that bag capacity, laundry preference and rental openness were asked
+ *     rather than assumed (REQUIRED_ELICITATIONS)
+ *
+ * The system prompt is src/prompts/l1-extract.md. Edit the markdown, not this.
  */
 
-import type { ActivityType, Day, ElevationBand, Exposure, Itinerary, Leg, StageResult } from '../types.js';
-import { recordQuestion, writeItinerary } from '../tools/handlers.js';
+import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
+import { askUserSchema, itinerarySchema } from '../schemas.js';
+import { loadPrompt } from '../prompts.js';
+import { REQUIRED_ELICITATIONS, askUser, writeItinerary } from '../tools/handlers.js';
+import type { Asker } from '../tools/handlers.js';
+import { isDayKey, isLegKey, legsPrefix, metaKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
+import type { Day, Itinerary, Leg, StageResult, Trip } from '../types.js';
+import { CLIMATE_BANDS, CLIMATE_BAND_NOTES, EQUIPMENT_SLOTS, SLOT_DEFS } from '../types.js';
 
 export const TRIP_ID = 'france-2026';
 
-function addDays(iso: string, n: number): string {
-  const d = new Date(iso + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+/** Ceilings, so one prompt cannot become an unbounded run. */
+const MAX_TURNS = 40;
+const MAX_BUDGET_USD = 4;
+const MODEL = 'claude-opus-5';
+
+function text(t: string) {
+  return { content: [{ type: 'text' as const, text: t }] };
 }
 
-function dayOfWeek(iso: string): number {
-  return new Date(iso + 'T00:00:00Z').getUTCDay(); // 0 Sun .. 6 Sat
+function errorText(t: string) {
+  return { content: [{ type: 'text' as const, text: t }], isError: true };
 }
 
-interface LegPlan {
-  leg: Omit<Leg, 'trip_id'>;
-  elevation_band: ElevationBand;
-  exposure: Exposure;
-  /** Hardcoded, not inferred. The real L1 derives this from the trip text. */
-  activities: (date: string, index: number, last: number) => ActivityType[];
-  noteFor?: (date: string, index: number, last: number) => string | undefined;
+/** The slot vocabulary, rendered into the task so the model cannot guess at it. */
+function slotReference(): string {
+  return EQUIPMENT_SLOTS.map((s) => `  ${s} - ${SLOT_DEFS[s].label}`).join('\n');
 }
 
-const WEEKEND = (d: string) => dayOfWeek(d) === 0 || dayOfWeek(d) === 6;
+/**
+ * Climate bands with what each was learned from. Zod supplies the names; on its
+ * own that is not enough to choose between neighbouring bands, and the first
+ * real run put Annecy in cold_wet_windy when the evidence lists it by name
+ * under cool_wet.
+ */
+function climateReference(): string {
+  return CLIMATE_BANDS.map((b) => `  ${b} - ${CLIMATE_BAND_NOTES[b]}`).join('\n');
+}
 
-// These strings are matched against the capability names L3 generates, so they
-// must use the same vocabulary. 'boots' would not net out 'ski boots', and the
-// miss is silent: the capability simply survives into the gap list.
-const UCPA_SUPPLIED = ['skis', 'ski boots', 'poles', 'lift pass', 'meals'];
+function buildTask(tripText: string, tripId: string, today: string): string {
+  return [
+    `Today is ${today}. Extract the itinerary for trip_id "${tripId}".`,
+    '',
+    'Trip description, verbatim:',
+    '---',
+    tripText.trim(),
+    '---',
+    '',
+    'Ask about the three things the description cannot tell you, one at a time,',
+    'using exactly these question_ids:',
+    ...REQUIRED_ELICITATIONS.map((r) => `  ${r.id}  ->  ${r.field}`),
+    'Ask about anything else you genuinely cannot determine, one question per call.',
+    '',
+    'Then call write_itinerary once with the whole itinerary: the trip record, one',
+    'leg per distinct base or block, and one day record per day including transit',
+    'days. Legs must be contiguous and their durations must sum to the trip length.',
+    '',
+    'Choose climate_band from the evidence behind each value, not from the name:',
+    climateReference(),
+    '',
+    'equipment_provided_on_site must use these slot names exactly:',
+    slotReference(),
+    '',
+    'Do not state any quantity anywhere. Counts are arithmetic done later.',
+  ].join('\n');
+}
 
-const LEG_PLANS: LegPlan[] = [
-  {
-    leg: {
-      leg_id: 'chamonix',
-      location: 'Chamonix, France',
-      start_date: '2026-11-22',
-      duration_days: 7,
-      role: 'French course, mornings only, plus full remote work week',
-      accommodation: 'self-catered, unconfirmed laundry',
-      climate_band: 'alpine_winter_low',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: [],
-      daily_load: 'laptop_daily',
-    },
-    elevation_band: 'montane',
-    exposure: 'mixed',
-    activities: (date, i, last) => {
-      if (i === 0) return ['transit', 'city'];
-      if (i === last) return ['transit', 'city'];
-      if (WEEKEND(date)) return ['city', 'social_evening'];
-      return ['study', 'professional_remote', 'city'];
-    },
-    noteFor: (_d, i, last) =>
-      i === last
-        ? 'Departs for Val Thorens this evening on the arrivee-la-veille option. Whether this day belongs to Chamonix or to the UCPA leg is unresolved in the source text.'
-        : undefined,
-  },
-  {
-    leg: {
-      leg_id: 'val-thorens',
-      location: 'Val Thorens, France (UCPA, 2300m)',
-      start_date: '2026-11-29',
-      duration_days: 7,
-      role: 'UCPA beginner formula, Apprendre le ski en 7 jours',
-      accommodation: 'UCPA dormitory, room does not lock',
-      climate_band: 'alpine_winter_high',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: UCPA_SUPPLIED,
-      daily_load: 'none',
-    },
-    elevation_band: 'alpine',
-    exposure: 'exposed',
-    activities: (_date, i, last) => {
-      if (i === 0) return ['transit', 'ski_resort_day_beginner'];
-      if (i === last) return ['transit'];
-      return ['ski_resort_day_beginner'];
-    },
-    noteFor: (_d, i) =>
-      i === 0 ? 'Mandatory discovery session on the afternoon of arrival.' : undefined,
-  },
-  {
-    leg: {
-      leg_id: 'tignes',
-      location: 'Tignes Val Claret, France (UCPA, 2100m)',
-      start_date: '2026-12-06',
-      duration_days: 7,
-      role: 'UCPA standard Ski Pack at initie level',
-      accommodation: 'UCPA dormitory, room does not lock',
-      climate_band: 'alpine_winter_high',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: UCPA_SUPPLIED,
-      daily_load: 'none',
-    },
-    elevation_band: 'alpine',
-    exposure: 'exposed',
-    activities: (_date, i, last) => {
-      if (i === 0) return ['transit', 'ski_resort_day'];
-      if (i === last) return ['transit'];
-      return ['ski_resort_day'];
-    },
-  },
-  {
-    leg: {
-      leg_id: 'annecy-course',
-      location: 'Annecy, France (450m)',
-      start_date: '2026-12-13',
-      duration_days: 7,
-      role: 'French course, mornings only, plus full remote work week',
-      accommodation: 'apartment, machine expected but unconfirmed',
-      climate_band: 'cool_wet',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: [],
-      daily_load: 'laptop_daily',
-    },
-    elevation_band: 'lowland',
-    exposure: 'sheltered',
-    activities: (date, i) => {
-      if (i === 0) return ['transit', 'city'];
-      if (WEEKEND(date)) return ['city', 'social_evening'];
-      return ['study', 'professional_remote', 'city'];
-    },
-  },
-  {
-    leg: {
-      leg_id: 'annecy-christmas',
-      location: 'Annecy, France (450m)',
-      start_date: '2026-12-20',
-      duration_days: 7,
-      role: 'Remote work week, no classes, Christmas',
-      accommodation: 'apartment, machine expected but unconfirmed',
-      climate_band: 'cool_wet',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: [],
-      daily_load: 'laptop_daily',
-    },
-    elevation_band: 'lowland',
-    exposure: 'sheltered',
-    activities: (date) => {
-      if (date === '2026-12-24') return ['social_evening', 'city'];
-      if (date === '2026-12-25') return ['professional', 'social_evening'];
-      if (WEEKEND(date)) return ['city', 'social_evening'];
-      return ['professional_remote', 'city'];
-    },
-    noteFor: (date) =>
-      date === '2026-12-24' || date === '2026-12-25'
-        ? 'Stated day off. Presentable for a family Christmas.'
-        : undefined,
-  },
-  {
-    leg: {
-      leg_id: 'ucpa-newyear',
-      location: 'UCPA centre, French Alps',
-      start_date: '2026-12-27',
-      duration_days: 7,
-      role: 'UCPA ski week over New Year',
-      accommodation: 'UCPA dormitory, room does not lock',
-      climate_band: 'alpine_winter_high',
-      laundry_access: 'possible',
-      carry_mode: 'base',
-      equipment_provided_on_site: UCPA_SUPPLIED,
-      daily_load: 'none',
-    },
-    elevation_band: 'alpine',
-    exposure: 'exposed',
-    activities: (date, i, last) => {
-      if (i === 0) return ['transit', 'ski_resort_day'];
-      if (i === last) return ['transit'];
-      if (date === '2026-12-31') return ['ski_resort_day', 'social_evening'];
-      return ['ski_resort_day'];
-    },
-    noteFor: (_d, i, last) => (i === last ? 'Flies out of Geneva this day.' : undefined),
-  },
-];
-
-function buildItinerary(tripId: string): Itinerary {
-  const legs: Leg[] = LEG_PLANS.map((p) => ({ ...p.leg, trip_id: tripId }));
-  const days: Day[] = [];
-
-  for (const plan of LEG_PLANS) {
-    const last = plan.leg.duration_days - 1;
-    for (let i = 0; i <= last; i++) {
-      const date = addDays(plan.leg.start_date, i);
-      days.push({
-        day_id: `${plan.leg.leg_id}-d${String(i + 1).padStart(2, '0')}`,
-        leg_id: plan.leg.leg_id,
-        date,
-        activity_type: plan.activities(date, i, last),
-        elevation_band: plan.elevation_band,
-        exposure: plan.exposure,
-        notes: plan.noteFor?.(date, i, last),
-      });
-    }
+/**
+ * Re-read the store rather than believing the run summary. A model call only
+ * returns its final message, and the final message is not evidence.
+ */
+function readBack(store: TripStore, tripId: string): Itinerary {
+  const trip = store.get<Trip>(metaKey(tripId));
+  if (!trip) {
+    throw new Error('L1 finished without writing an itinerary. No META key in trip state.');
   }
+  const legs = store
+    .keys(legsPrefix(tripId))
+    .filter(isLegKey)
+    .map((k) => store.get<Leg>(k)!)
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const days = store
+    .keys(legsPrefix(tripId))
+    .filter(isDayKey)
+    .map((k) => store.get<Day>(k)!)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-  return {
-    trip: {
-      trip_id: tripId,
-      name: 'Learn French and ski, France',
-      start_date: '2026-11-22',
-      duration_days: 42,
-      party_size: 1,
-      // Not in the source text. The real L1 elicits this; the stub records a
-      // question instead of pretending the number came from the traveller.
-      bag_capacity_grams: 12000,
-      pattern: 'sequential_bases',
-      laundry_preference: 'unstated',
-      rental_openness: 'unstated',
-      traveller: {
-        nationality: 'Canadian',
-        residence: 'Austin, Texas, United States',
-        plug_standard_home: 'Type A/B, 120V',
-        ski_level_at_departure: 'beginner, three days on snow',
-        ski_level_target: 'comfortable on blue runs',
-        french_level_at_departure: 'A2',
-        french_level_target: 'B1',
-      },
-      work: {
-        mode: 'remote',
-        home_timezone: 'America/Chicago',
-        trip_timezone: 'Europe/Paris',
-        offset_hours: 7,
-        required_hours_local: '16:00-24:00',
-        work_legs: ['chamonix', 'annecy-course', 'annecy-christmas'],
-        video_calls: true,
-        days_off: ['2026-12-24', '2026-12-25'],
-        hard_requirements: [
-          'desk at the accommodation',
-          'connectivity that holds a video call',
-          'power adapter for Type C/E outlets',
-          'presentable from the chest up',
-        ],
-      },
-      entry: {
-        regime: 'Schengen',
-        allowance: '90 days in any 180',
-        days_used_this_trip: 42,
-        visa_required: false,
-        passport_validity_required: 'three months beyond departure',
-        authorisations: [
-          {
-            name: 'ETIAS',
-            status: 'unconfirmed',
-            note: 'Launches Q4 2026, around the departure date. May be required before flying.',
-          },
-          {
-            name: 'EES biometric registration',
-            status: 'live',
-            note: 'Already in force at Schengen borders. Geneva arrival may be slow.',
-          },
-        ],
-      },
-      // No skills-rather-than-equipment capability on this trip: instruction is
-      // supplied on every ski leg. The Mount Baker fixture is the one that flags.
-      scopeFlags: [],
-    },
-    legs,
-    days,
-  };
+  if (days.length !== trip.duration_days) {
+    throw new Error(
+      `L1 wrote ${days.length} days for a ${trip.duration_days}-day trip. write_itinerary should have caught this.`,
+    );
+  }
+  return { trip, legs, days };
 }
 
 export async function runL1(
   store: TripStore,
   tripText: string,
   tripId: string = TRIP_ID,
+  asker?: Asker,
 ): Promise<StageResult<Itinerary>> {
-  const itinerary = buildItinerary(tripId);
-
-  const result = writeItinerary(store, itinerary);
-  if (!result.ok) throw new Error(`L1 stub produced an itinerary its own tool rejected: ${result.error}`);
-
-  // Things the source text does not answer. Recorded rather than assumed away.
-  const questions = [
-    {
-      question_id: 'bag-capacity',
-      question: 'What is the capacity of the bag you are taking, in litres or grams?',
-      finding: 'The trip description says one bag but never says how big.',
-      what_it_changes: 'Every weight decision, and whether the plan is over capacity at all.',
-      deferrable: false,
-    },
-    {
-      question_id: 'ucpa-helmet',
-      question: 'Do the UCPA centres issue helmets, or do you need your own?',
-      finding: 'UCPA issues skis, boots, poles and a lift pass. The description asks to confirm helmets separately.',
-      what_it_changes: 'Whether a helmet is a requirement at all, or is netted out like the skis.',
-      deferrable: true,
-    },
-    {
-      question_id: 'veille-night',
-      question: 'On the Saturday you travel to Val Thorens, do you sleep at the UCPA centre or in Chamonix?',
-      finding: 'The arrivee-la-veille option puts you at the centre on Saturday evening, but the leg is recorded as starting Sunday.',
-      what_it_changes: 'Which leg that day belongs to, and therefore what is packed and where laundry falls.',
-      deferrable: true,
-    },
-  ];
-
-  const keys = [...result.keysWritten];
-  for (const q of questions) {
-    const r = recordQuestion(store, tripId, q);
-    if (r.ok) keys.push(...r.keysWritten);
+  if (!asker) {
+    throw new Error(
+      'L1 needs an asker: bag capacity, laundry preference and rental openness are elicited, not defaulted.',
+    );
   }
 
-  void tripText; // the real L1 reads it; the stub records that it was handed one
-  return { stage: 'L1', stubbed: true, keysWritten: keys, output: itinerary };
+  const keysWritten: string[] = [];
+  let wroteItinerary = false;
+  let toolCalls = 0;
+
+  const l1Tools = createSdkMcpServer({
+    name: 'l1',
+    version: '1.0.0',
+    instructions: 'Extraction and elicitation for one trip. No research, no wardrobe.',
+    tools: [
+      tool(
+        'ask_user',
+        'Put one question to the traveller and get their answer. One question per call, never batched. Lead with the finding, then the question, then what the answer changes.',
+        askUserSchema.shape,
+        async (args) => {
+          toolCalls++;
+          const r = await askUser(store, tripId, args, asker, 'L1');
+          if (!r.ok) return errorText(r.error);
+          keysWritten.push(...r.keysWritten);
+          return text(
+            r.answer === null || r.answer === undefined
+              ? 'Deferred. Recorded so it is not re-asked. You still cannot assume a value for this.'
+              : `Answer: ${r.answer}`,
+          );
+        },
+      ),
+      tool(
+        'write_itinerary',
+        'Write the complete itinerary: trip record, legs, and one day record per day. Call once. Rejected unless legs are contiguous, the day count matches the trip length, and the three required questions were asked.',
+        itinerarySchema.shape,
+        async (args) => {
+          toolCalls++;
+          const r = writeItinerary(store, args);
+          if (!r.ok) return errorText(r.error);
+          keysWritten.push(...r.keysWritten);
+          wroteItinerary = true;
+          return text(`Written. ${r.summary}`);
+        },
+      ),
+    ],
+  });
+
+  const today = new Date().toISOString().slice(0, 10);
+  const run = query({
+    prompt: buildTask(tripText, tripId, today),
+    options: {
+      model: MODEL,
+      systemPrompt: loadPrompt('L1'),
+      mcpServers: { l1: l1Tools },
+      // The lane. L1 cannot reach research or the wardrobe because those tools
+      // are absent, not because a prompt asked it not to.
+      allowedTools: ['mcp__l1__ask_user', 'mcp__l1__write_itinerary'],
+      // Isolation: no filesystem settings and no CLAUDE.md. This repo's
+      // CLAUDE.md is about building the system, not about planning a trip.
+      settingSources: [],
+      permissionMode: 'bypassPermissions',
+      maxTurns: MAX_TURNS,
+      maxBudgetUsd: MAX_BUDGET_USD,
+    },
+  });
+
+  let costUsd = 0;
+  let resultText = '';
+  let subtype = '';
+
+  for await (const message of run) {
+    if (message.type === 'result') {
+      subtype = message.subtype;
+      costUsd = message.total_cost_usd ?? 0;
+      resultText = 'result' in message ? String(message.result ?? '') : '';
+    }
+  }
+
+  // SETUP.md: a missing or expired session returns success with a zero cost and
+  // the auth error buried in the result text. Treat that as the failure it is.
+  if (toolCalls === 0 && costUsd === 0) {
+    throw new Error(
+      'L1 made no tool calls and cost nothing, which usually means the Claude Code session is missing or expired. ' +
+        `Run "claude login" and try again. Result text: ${resultText.slice(0, 300)}`,
+    );
+  }
+  if (subtype !== 'success') {
+    throw new Error(`L1 ended with subtype "${subtype}". ${resultText.slice(0, 300)}`);
+  }
+  if (!wroteItinerary) {
+    throw new Error(
+      `L1 finished without a successful write_itinerary call. ${resultText.slice(0, 300)}`,
+    );
+  }
+
+  const itinerary = readBack(store, tripId);
+  console.log(`  [L1] ${toolCalls} tool calls, $${costUsd.toFixed(4)}`);
+  return { stage: 'L1', stubbed: false, keysWritten, output: itinerary };
 }

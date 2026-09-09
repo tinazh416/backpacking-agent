@@ -45,6 +45,27 @@ export const CLIMATE_BANDS = [
 ] as const;
 export type ClimateBand = (typeof CLIMATE_BANDS)[number];
 
+/**
+ * What each band was learned from, and how much evidence sits behind it.
+ * Spec section 9 records this; L1 needs it too, because a bare enum name is not
+ * enough to choose between `cool_wet` and `cold_wet_windy` and the first real
+ * run picked the wrong one for a town the spec lists under `cool_wet` by name.
+ */
+export const CLIMATE_BAND_NOTES: Record<(typeof CLIMATE_BANDS)[number], string> = {
+  temperate: 'Sao Paulo, Buenos Aires, Uruguay. Two trips, supports a rule.',
+  cool_wet: 'UK, Netherlands, Denmark, Annecy. Two trips, supports a rule. Cold and damp near freezing, low cloud, wet ground rather than snow.',
+  continental: 'Czech, Austria, Munich. Two trips, supports a rule.',
+  hot_dry: 'Madrid, Sevilla. One trip, weak.',
+  hot_humid: 'Rio. One trip, weak.',
+  temperate_highland: 'Minas Gerais. One trip, weak.',
+  dry_continental: 'Mendoza. One trip, weak.',
+  mediterranean: 'Barcelona. One trip, weak.',
+  cold_wet_windy: 'Torres del Paine. One trip, weak. Sea level and maritime -- not a synonym for a cold damp town.',
+  cold_altitude: 'Acatenango. One trip, weak. Dry, tropical latitude.',
+  alpine_winter_low: 'Chamonix. No evidence yet. Sheltered valley around 1000m.',
+  alpine_winter_high: 'Val Thorens, Tignes. No evidence yet. Above the treeline, roughly 2000m and up, no natural shelter.',
+};
+
 export const PATTERNS = [
   'hub_and_spoke',
   'continuous_movement',
@@ -94,6 +115,173 @@ export type Basis = (typeof BASES)[number];
 
 export const RESEARCH_SOURCES = ['climatology', 'forecast'] as const;
 export type ResearchSource = (typeof RESEARCH_SOURCES)[number];
+
+// ---------------------------------------------------------------------------
+// Equipment slots. A closed vocabulary with two producers.
+//
+// A leg's `equipment_provided_on_site` and L3's `capability_needed` both draw
+// from this list, so netting compares vocabulary members rather than free
+// strings. The first skeleton run showed why it has to: the leg said "boots",
+// L3 said "ski boots", string equality missed, and ski boots survived into the
+// requirements for three all-inclusive weeks with nothing detecting it.
+//
+// Slots name a FUNCTION, never a product and never a count. `insulating_midlayer`
+// is a slot; a brand is L4's business and a quantity is arithmetic.
+//
+// Derived from the six trips plus the Mount Baker fixture. A trip needing a slot
+// that is not here is a finding to record, not a value to add quietly.
+// ---------------------------------------------------------------------------
+
+export const EQUIPMENT_SLOTS = [
+  // upper body
+  'baselayer_top',
+  'everyday_top',
+  'insulating_midlayer',
+  'waterproof_shell',
+  'presentable_top_video_call',
+  'presentable_outfit_full',
+  'presentable_evening_layer',
+  'smart_casual_layer',
+  // lower body
+  'baselayer_bottom',
+  'everyday_trousers',
+  'waterproof_trousers',
+  // extremities
+  'warm_hat',
+  'neck_protection',
+  'glove_liners',
+  'insulated_waterproof_gloves',
+  'warm_socks',
+  'everyday_socks',
+  'underwear',
+  // footwear
+  'walking_shoes_cold_wet',
+  'trail_footwear',
+  'warm_weather_footwear',
+  'mountaineering_boots',
+  // eyes and skin
+  'snow_eye_protection',
+  'sunglasses',
+  'high_spf_skin_protection',
+  // lift-served skiing
+  'skis',
+  'ski_boots',
+  'ski_poles',
+  'lift_pass',
+  'ski_helmet',
+  // technical mountaineering: skills as much as items, so these travel with a scopeFlag
+  'crampons',
+  'ice_axe',
+  'climbing_harness',
+  'rope',
+  'crevasse_rescue_kit',
+  'climbing_helmet',
+  // self-supported camp
+  'shelter',
+  'sleeping_bag',
+  'sleeping_mat',
+  'cooking_system',
+  'water_treatment',
+  // work
+  'laptop',
+  'laptop_carry',
+  'power_adapter',
+  'power_bank',
+  'call_grade_connectivity',
+  'desk_workspace',
+  'headphones',
+  // documents and health
+  'travel_documents',
+  'prescription_medication',
+  'first_aid_kit',
+  // carry
+  'main_bag',
+  'daypack',
+  'packing_organisation',
+  // water
+  'swimwear',
+  'quick_dry_towel',
+  // supplied by a leg rather than carried
+  'meals',
+] as const;
+export type EquipmentSlot = (typeof EQUIPMENT_SLOTS)[number];
+
+export interface SlotDefinition {
+  /** Functional description used in terminal output. Never a product name. */
+  label: string;
+  category: string;
+  /**
+   * Whether the slot is typically rentable where a leg has relevant retail.
+   * A default only: L2.1 reports actual availability per leg and overrides it.
+   * It exists because a gap has no Item record to read `rentable_locally` from,
+   * and rent-before-buy fires on gaps.
+   */
+  typically_rentable: LocalAvailability;
+}
+
+export const SLOT_DEFS: Record<EquipmentSlot, SlotDefinition> = {
+  baselayer_top: { label: 'baselayer top', category: 'tops', typically_rentable: 'no' },
+  everyday_top: { label: 'everyday top', category: 'tops', typically_rentable: 'no' },
+  insulating_midlayer: { label: 'insulating midlayer, packable', category: 'outerwear', typically_rentable: 'hard' },
+  waterproof_shell: { label: 'waterproof shell, hood, taped seams', category: 'outerwear', typically_rentable: 'easy' },
+  presentable_top_video_call: { label: 'presentable upper body for video calls', category: 'tops', typically_rentable: 'no' },
+  presentable_outfit_full: { label: 'presentable full outfit', category: 'tops', typically_rentable: 'hard' },
+  presentable_evening_layer: { label: 'presentable evening layer', category: 'tops', typically_rentable: 'no' },
+  smart_casual_layer: { label: 'smart-casual layer', category: 'tops', typically_rentable: 'no' },
+  baselayer_bottom: { label: 'baselayer bottoms', category: 'bottoms', typically_rentable: 'no' },
+  everyday_trousers: { label: 'everyday trousers', category: 'bottoms', typically_rentable: 'no' },
+  waterproof_trousers: { label: 'waterproof trousers', category: 'bottoms', typically_rentable: 'easy' },
+  warm_hat: { label: 'warm hat', category: 'outerwear', typically_rentable: 'no' },
+  neck_protection: { label: 'neck and face protection', category: 'outerwear', typically_rentable: 'no' },
+  glove_liners: { label: 'glove liners', category: 'outerwear', typically_rentable: 'no' },
+  insulated_waterproof_gloves: { label: 'insulated waterproof gloves', category: 'outerwear', typically_rentable: 'hard' },
+  warm_socks: { label: 'warm socks', category: 'footwear', typically_rentable: 'no' },
+  everyday_socks: { label: 'everyday socks', category: 'footwear', typically_rentable: 'no' },
+  underwear: { label: 'underwear', category: 'footwear', typically_rentable: 'no' },
+  walking_shoes_cold_wet: { label: 'footwear for cold wet pavement', category: 'footwear', typically_rentable: 'no' },
+  trail_footwear: { label: 'trail footwear', category: 'footwear', typically_rentable: 'hard' },
+  warm_weather_footwear: { label: 'warm-weather footwear', category: 'footwear', typically_rentable: 'no' },
+  mountaineering_boots: { label: 'crampon-compatible mountaineering boots', category: 'footwear', typically_rentable: 'easy' },
+  snow_eye_protection: { label: 'eye protection rated for snow glare', category: 'gear', typically_rentable: 'hard' },
+  sunglasses: { label: 'sunglasses', category: 'gear', typically_rentable: 'no' },
+  high_spf_skin_protection: { label: 'high-SPF skin protection', category: 'toiletries', typically_rentable: 'no' },
+  skis: { label: 'skis', category: 'gear', typically_rentable: 'easy' },
+  ski_boots: { label: 'ski boots', category: 'footwear', typically_rentable: 'easy' },
+  ski_poles: { label: 'ski poles', category: 'gear', typically_rentable: 'easy' },
+  lift_pass: { label: 'lift pass', category: 'gear', typically_rentable: 'easy' },
+  ski_helmet: { label: 'ski helmet', category: 'gear', typically_rentable: 'easy' },
+  crampons: { label: 'crampons', category: 'gear', typically_rentable: 'easy' },
+  ice_axe: { label: 'ice axe', category: 'gear', typically_rentable: 'easy' },
+  climbing_harness: { label: 'climbing harness', category: 'gear', typically_rentable: 'easy' },
+  rope: { label: 'glacier rope', category: 'gear', typically_rentable: 'easy' },
+  crevasse_rescue_kit: { label: 'crevasse rescue kit', category: 'gear', typically_rentable: 'easy' },
+  climbing_helmet: { label: 'climbing helmet', category: 'gear', typically_rentable: 'easy' },
+  shelter: { label: 'shelter', category: 'gear', typically_rentable: 'easy' },
+  sleeping_bag: { label: 'sleeping bag rated to the overnight low', category: 'gear', typically_rentable: 'easy' },
+  sleeping_mat: { label: 'sleeping mat', category: 'gear', typically_rentable: 'easy' },
+  cooking_system: { label: 'cooking system', category: 'gear', typically_rentable: 'easy' },
+  water_treatment: { label: 'water treatment', category: 'gear', typically_rentable: 'no' },
+  laptop: { label: 'laptop and charger', category: 'electronics', typically_rentable: 'hard' },
+  laptop_carry: { label: 'carry for laptop and notebook', category: 'gear', typically_rentable: 'no' },
+  power_adapter: { label: 'power adapter for local outlets', category: 'electronics', typically_rentable: 'no' },
+  power_bank: { label: 'power bank', category: 'electronics', typically_rentable: 'no' },
+  call_grade_connectivity: { label: 'connectivity that holds a video call', category: 'logistics', typically_rentable: 'no' },
+  desk_workspace: { label: 'desk at the accommodation', category: 'logistics', typically_rentable: 'no' },
+  headphones: { label: 'headphones', category: 'electronics', typically_rentable: 'no' },
+  travel_documents: { label: 'documents reachable without opening the main bag', category: 'documents', typically_rentable: 'no' },
+  prescription_medication: { label: 'prescription medication', category: 'toiletries', typically_rentable: 'no' },
+  first_aid_kit: { label: 'first aid kit', category: 'toiletries', typically_rentable: 'no' },
+  main_bag: { label: 'main bag', category: 'gear', typically_rentable: 'hard' },
+  daypack: { label: 'daypack', category: 'gear', typically_rentable: 'hard' },
+  packing_organisation: { label: 'packing organisation', category: 'gear', typically_rentable: 'no' },
+  swimwear: { label: 'swimwear', category: 'bottoms', typically_rentable: 'no' },
+  quick_dry_towel: { label: 'quick-dry towel', category: 'gear', typically_rentable: 'no' },
+  meals: { label: 'meals', category: 'provisions', typically_rentable: 'no' },
+};
+
+export function slotLabel(slot: EquipmentSlot): string {
+  return SLOT_DEFS[slot].label;
+}
 
 // ---------------------------------------------------------------------------
 // Records. Spec section 9.
@@ -185,7 +373,7 @@ export interface Leg {
   laundry_access: LaundryAccess;
   carry_mode: CarryMode;
   /** Netted out before L3 generates capability needs. Skipping this gives a wrong answer, not a missing one. */
-  equipment_provided_on_site: string[];
+  equipment_provided_on_site: EquipmentSlot[];
   daily_load: DailyLoad;
 }
 
@@ -215,7 +403,7 @@ export interface ResearchFinding {
 /** Generated by L3 from research alone, net of equipment_provided_on_site, before any wardrobe is considered. */
 export interface ProfileEntry {
   day_id: string;
-  capability_needed: string;
+  capability_needed: EquipmentSlot;
   necessity: Necessity;
   rationale: string;
   confidence: number;
@@ -223,7 +411,7 @@ export interface ProfileEntry {
 
 export interface Requirement {
   trip_id: string;
-  slot_role?: string;
+  slot_role?: EquipmentSlot;
   item_id?: string;
   qty_required: number;
   basis: Basis;
@@ -233,7 +421,7 @@ export interface Requirement {
 }
 
 export interface MatchEntry {
-  capability_needed: string;
+  capability_needed: EquipmentSlot;
   item_id: string;
   match_score: number;
   rationale: string;
@@ -241,7 +429,7 @@ export interface MatchEntry {
 
 export interface Gap {
   trip_id: string;
-  capability_needed: string;
+  capability_needed: EquipmentSlot;
   recommendation: Recommendation;
   reasoning: string;
   /** Which leg a buy_en_route item should be bought on. Not all en-route legs are equal. */

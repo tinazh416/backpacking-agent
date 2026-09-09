@@ -16,6 +16,7 @@ import {
   CLIMATE_BANDS,
   CRITICALITY,
   DAILY_LOADS,
+  EQUIPMENT_SLOTS,
   ELEVATION_BANDS,
   EXPOSURES,
   LAUNDRY_ACCESS,
@@ -98,7 +99,8 @@ export const legSchema = z.object({
   climate_band: z.enum(CLIMATE_BANDS),
   laundry_access: z.enum(LAUNDRY_ACCESS),
   carry_mode: z.enum(CARRY_MODES),
-  equipment_provided_on_site: z.array(z.string()),
+  // Closed vocabulary, shared with L3 output so netting can compare members.
+  equipment_provided_on_site: z.array(z.enum(EQUIPMENT_SLOTS)),
   daily_load: z.enum(DAILY_LOADS),
 });
 
@@ -141,7 +143,7 @@ export const researchBatchSchema = z.object({
 
 export const profileEntrySchema = z.object({
   day_id: z.string().min(1),
-  capability_needed: z.string().min(1),
+  capability_needed: z.enum(EQUIPMENT_SLOTS),
   necessity: z.enum(NECESSITY),
   rationale: z.string().min(1),
   confidence,
@@ -153,7 +155,7 @@ export const profileSchema = z.object({
 
 export const requirementSchema = z.object({
   trip_id: z.string().min(1),
-  slot_role: z.string().optional(),
+  slot_role: z.enum(EQUIPMENT_SLOTS).optional(),
   item_id: z.string().optional(),
   qty_required: z.number().int().positive(),
   basis: z.enum(BASES),
@@ -164,7 +166,7 @@ export const requirementSchema = z.object({
 
 export const gapSchema = z.object({
   trip_id: z.string().min(1),
-  capability_needed: z.string().min(1),
+  capability_needed: z.enum(EQUIPMENT_SLOTS),
   recommendation: z.enum(RECOMMENDATIONS),
   reasoning: z.string().min(1),
   sourcing_window: z.string().optional(),
@@ -181,7 +183,9 @@ export const itemSchema = z.object({
   owned: z.boolean().optional(),
   quantity_owned: z.number().int().nonnegative(),
   replaceable_locally: z.enum(LOCAL_AVAILABILITY),
-  rentable_locally: z.enum(LOCAL_AVAILABILITY).optional(),
+  // Required, not optional. Optional means rent-before-buy silently does not
+  // apply, which is the same failure mode as a vocabulary mismatch.
+  rentable_locally: z.enum(LOCAL_AVAILABILITY),
   contingency: z.boolean().optional(),
   condition_note: z.string().optional(),
   notes: z.string().optional(),

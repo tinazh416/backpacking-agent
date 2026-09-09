@@ -1,5 +1,5 @@
 {
-  "_note": "Wardrobe / gear inventory. Capacity lives on the trip, not here. weight_grams are estimates. replaceable_locally drives buy_before vs buy_en_route.",
+  "_note": "Wardrobe / gear inventory. Capacity lives on the trip, not here. weight_grams are estimates. replaceable_locally drives buy_before vs buy_en_route; rentable_locally is a separate fact and drives rent-before-buy on single-leg needs.",
   "items": [
     {
       "item_id": "tshirt-cotton",
@@ -9,7 +9,8 @@
       "quantity_owned": 5,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "tshirt-merino",
@@ -19,7 +20,8 @@
       "quantity_owned": 2,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "shirt-button",
@@ -29,7 +31,8 @@
       "quantity_owned": 2,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "longsleeve",
@@ -39,7 +42,8 @@
       "quantity_owned": 2,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "tank",
@@ -49,7 +53,8 @@
       "quantity_owned": 2,
       "criticality": "C",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "jeans",
@@ -59,7 +64,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "trousers-travel",
@@ -69,7 +75,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "shorts",
@@ -79,7 +86,8 @@
       "quantity_owned": 2,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "leggings",
@@ -89,7 +97,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "dress-casual",
@@ -99,7 +108,8 @@
       "quantity_owned": 1,
       "criticality": "C",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "hard"
     },
     {
       "item_id": "fleece",
@@ -109,7 +119,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "rain-shell",
@@ -120,6 +131,7 @@
       "criticality": "A",
       "wash_before_reuse": false,
       "replaceable_locally": "hard",
+      "rentable_locally": "easy",
       "contingency": true
     },
     {
@@ -130,7 +142,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "hard"
     },
     {
       "item_id": "scarf",
@@ -140,7 +153,8 @@
       "quantity_owned": 1,
       "criticality": "C",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "shoes-walking",
@@ -150,7 +164,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "sandals",
@@ -160,7 +175,8 @@
       "quantity_owned": 1,
       "criticality": "C",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "socks",
@@ -170,7 +186,8 @@
       "quantity_owned": 6,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "underwear",
@@ -180,7 +197,8 @@
       "quantity_owned": 7,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "toiletry-kit",
@@ -190,7 +208,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "medication",
@@ -201,6 +220,7 @@
       "criticality": "A",
       "wash_before_reuse": false,
       "replaceable_locally": "no",
+      "rentable_locally": "no",
       "contingency": true
     },
     {
@@ -212,6 +232,7 @@
       "criticality": "A",
       "wash_before_reuse": false,
       "replaceable_locally": "easy",
+      "rentable_locally": "no",
       "contingency": true
     },
     {
@@ -222,7 +243,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "laptop",
@@ -232,7 +254,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "hard"
     },
     {
       "item_id": "phone-charger",
@@ -242,7 +265,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "powerbank",
@@ -252,7 +276,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "adapter",
@@ -262,7 +287,8 @@
       "quantity_owned": 0,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "headphones",
@@ -272,7 +298,8 @@
       "quantity_owned": 1,
       "criticality": "C",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "passport",
@@ -283,6 +310,7 @@
       "criticality": "A",
       "wash_before_reuse": false,
       "replaceable_locally": "no",
+      "rentable_locally": "no",
       "contingency": false
     },
     {
@@ -293,7 +321,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "hard"
     },
     {
       "item_id": "packing-cubes",
@@ -303,7 +332,8 @@
       "quantity_owned": 1,
       "criticality": "C",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "baselayer-top",
@@ -313,7 +343,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "baselayer-bottom",
@@ -323,7 +354,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": true,
-      "replaceable_locally": "hard"
+      "replaceable_locally": "hard",
+      "rentable_locally": "no"
     },
     {
       "item_id": "hat-warm",
@@ -333,7 +365,8 @@
       "quantity_owned": 1,
       "criticality": "A",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "gloves-liner",
@@ -343,7 +376,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "rain-trousers",
@@ -354,6 +388,7 @@
       "criticality": "B",
       "wash_before_reuse": false,
       "replaceable_locally": "hard",
+      "rentable_locally": "easy",
       "contingency": true
     },
     {
@@ -365,6 +400,7 @@
       "criticality": "A",
       "wash_before_reuse": false,
       "replaceable_locally": "hard",
+      "rentable_locally": "hard",
       "condition_note": "Not crampon-compatible"
     },
     {
@@ -375,7 +411,8 @@
       "quantity_owned": 1,
       "criticality": "B",
       "wash_before_reuse": false,
-      "replaceable_locally": "easy"
+      "replaceable_locally": "easy",
+      "rentable_locally": "no"
     },
     {
       "item_id": "blazer",
@@ -386,6 +423,7 @@
       "criticality": "B",
       "wash_before_reuse": false,
       "replaceable_locally": "hard",
+      "rentable_locally": "hard",
       "notes": "For professional settings"
     }
   ]

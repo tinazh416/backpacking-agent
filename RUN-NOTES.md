@@ -7,13 +7,14 @@ The pipeline runs end to end on `fixtures/trip-learn-french-and-ski.txt`:
 
     npm run interactive fixtures/trip-learn-french-and-ski.txt
 
-## What is stubbed
+## Stage status
 
-Every stage. Nothing calls a model and nothing touches the network.
+L1 is real. Everything after it is still stubbed, and nothing yet touches the
+network.
 
 | Stage | State | What the stub does |
 |---|---|---|
-| L1 | stub | Hardcoded France itinerary. Records three questions it cannot answer from the text. |
+| L1 | **real** | One constrained call plus elicitation. Two tools, no web, no wardrobe. |
 | L2.0 | stub | Hardcoded conditions findings per leg, all `climatology`. Fan-out shape is real: both branches concurrent, all six legs at once. |
 | L2.1 | stub | Hardcoded logistics findings per leg. |
 | L3 | stub | Hardcoded activity-type to capability-slot map. **The netting is real** and the tool rejects output that violates it. |
@@ -37,10 +38,61 @@ Checked by hand, all seven with usable repair text:
 - Re-asking a question already recorded.
 - A direct store write to a write-once key.
 
+## What L1 does on the France fixture
+
+8 tool calls, about $1.22, 42 days across 6 legs. Four questions asked beyond the
+three required ones, all deferred in a scripted run and recorded so they are not
+re-asked: UCPA helmet inclusion, the week 6 centre, Chamonix and UCPA laundry,
+and whether the work accommodation has a desk and call-grade wifi.
+
+Two things it gets right that the stub did not:
+
+- **The arrivee-la-veille night.** The stub split the trip into six clean 7-day
+  legs and left the Saturday ambiguous. L1 gives Chamonix 6 days and starts the
+  Val Thorens leg on the Saturday as `transit`, which is where the traveller
+  actually sleeps.
+- **The two ski values stay separate.** Val Thorens is
+  `ski_resort_day_beginner`; Tignes, at initie level by then, is
+  `ski_resort_day`. That is the one case in the model where competence rather
+  than conditions drives the requirement, and collapsing it would have carried
+  beginner-grade kit for three weeks instead of one.
+
+`ski_helmet` stays out of `equipment_provided_on_site` on all three UCPA legs,
+because inclusion is unconfirmed. Guessing it in would have deleted a real
+requirement — the netting rule firing on bad data, which §15 lists as a risk.
+
+## Two rules L1 broke, and how they were fixed
+
+Both showed up on the first real run and neither was caught by code.
+
+**`laundry_access: frequent` for Annecy, on "should have a machine".** The rule
+is explicit — a hedge is `possible` — and `possible` is sized as `none`, so the
+upgrade does not make the plan slightly optimistic, it makes it short of
+something on the leg you were least sure about. The prompt now gives the test as
+three worked examples rather than a principle.
+
+**`climate_band: cold_wet_windy` for Annecy**, which spec §9 lists by name under
+`cool_wet`. The cause is structural: Zod gave L1 the enum *names* and nothing
+else, so neighbouring bands were indistinguishable. The equipment slots had
+human labels rendered into the task from the start; the climate bands did not.
+They do now, with the evidence behind each value — `CLIMATE_BAND_NOTES`.
+
+Both fixes verified on a rerun: Annecy is `cool_wet` and every leg is
+`possible`.
+
+**Still open, and a judgment call rather than a bug:** `professional` is unused.
+Christmas Day comes out `[social_evening, city]`, though the description asks
+for something presentable for a family Christmas. `social_evening` may well
+cover it; the point is that nothing distinguishes them, and `professional` is
+one of the three values §9 says a terrain model has no concept of.
+
 ## Two things the spec got wrong
 
-**1. `equipment_provided_on_site` has no shared vocabulary with L3, and the
-mismatch is silent.**
+**Both are now fixed.** They are kept here because the reasoning is what matters
+and both are the same class of failure: a rule that only exists in prose.
+
+**1. `equipment_provided_on_site` had no shared vocabulary with L3, and the
+mismatch was silent.**
 
 Spec section 9 calls it "a list of capabilities the leg supplies and reclaims"
 and says netting it out is the one rule whose violation produces a *wrong*
@@ -53,10 +105,10 @@ the failure the rule exists to prevent, arriving through the rule itself.
 Nothing detects this. The profile looks well-formed, `write_profile` passes, and
 the gap list confidently recommends sourcing boots the trip already includes.
 
-Fixing it in the fixture (`boots` to `ski boots`) is a patch, not a fix. Either
-the supplied list draws from a closed capability vocabulary, or the spec needs
-an explicit synonym map. This should be settled before L3 goes real, because a
-model will generate slot names with far more variation than a hardcoded table.
+Fixing it in the fixture (`boots` to `ski boots`) was a patch, not a fix.
+**Resolved:** `EQUIPMENT_SLOTS` in `src/types.ts` is a closed vocabulary of 57
+function-named slots. Both producers draw from it, Zod rejects anything else,
+and netting is set membership. Recorded in spec §9.
 
 **2. `specs/wardrobe.json` cannot express `rentable_locally`, so the rule
 v1.1 added it for still cannot fire.**
@@ -72,9 +124,14 @@ fixture turns on — still cannot fire from the data in the only inventory file
 that exists. The revision closed the gap in the model and left it open in the
 fixture.
 
-`itemSchema` marks the three fields optional so the file validates today. That
-is a decision to revisit when L4 goes real: optional means the rule silently
-does not apply, which is the same failure mode as the first item above.
+**Resolved:** all 38 items now carry `rentable_locally`, and the schema makes it
+**required** rather than optional — optional means the rule silently does not
+apply, which is the same failure mode as the first item.
+
+One thing the field alone does not fix: rent-before-buy fires on *gaps*, and a
+gap has no `Item` record to read. Each slot therefore carries a
+`typically_rentable` default, which L2.1 research overrides per leg.
+`owned` and `consumable` are still absent from the fixture and still optional.
 
 ## Smaller findings
 
@@ -87,17 +144,33 @@ does not apply, which is the same failure mode as the first item above.
   one. The 20-day figure depends on L2.1 resolving some of those, so the unit
   test needs a fixed research fixture, not just the trip text.
 
-- **The arrivee-la-veille night has no home in the data model.** The traveller
-  sleeps at Val Thorens on the Saturday, but Chamonix's leg runs through that
-  day and legs must be contiguous. Recorded as a question and as a day note.
+- **The arrivee-la-veille night.** Raised against the stub, which had split the
+  trip into six clean 7-day legs. Real L1 resolved it without being told how:
+  Chamonix gets 6 days, the Val Thorens leg starts on the Saturday, and that day
+  is `transit`. Contiguity holds and the day belongs where the traveller sleeps.
 
 - **UCPA helmets are unconfirmed**, so `helmet` is generated as a requirement
   with confidence 0.35 rather than netted out. Correct behaviour, but it means
   the gap list currently recommends renting a helmet that may be included.
 
+## Running it
+
+    npm run interactive fixtures/trip-learn-french-and-ski.txt
+
+L1 asks its questions at the terminal. Without a TTY every question defers and
+L1 stops rather than defaulting bag capacity — that is intended. For a
+reproducible run, supply answers by question_id:
+
+    PACKING_ANSWERS='{"bag-capacity":"40 litre carry-on, about 12 kg loaded", ...}'
+
+Anything not scripted is deferred rather than blocking on a prompt nobody can
+answer. That bug — readline waiting forever on a non-TTY — is what killed the
+first two attempted runs.
+
 ## Next
 
-Build order from BUILD.md, unchanged: L1 real, then L4 real (longest
-laundry-free run first, with the unit test), then L3, then L5, then L2.
+Build order from BUILD.md, unchanged: L4 real next (longest laundry-free run
+first, with the unit test), then L3, then L5, then L2.
 
-`npm test` currently finds no test files.
+`npm test` still finds no test files. The handler checks were verified by hand;
+they should become real tests alongside the laundry-run calculation.

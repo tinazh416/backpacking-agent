@@ -18,7 +18,8 @@ import {
   researchBatchSchema,
   askUserSchema,
 } from '../schemas.js';
-import type { Day, Itinerary, Leg, ProfileEntry, ResearchFinding } from '../types.js';
+import { slotLabel } from '../types.js';
+import type { Day, Itinerary, Leg, ProfileEntry, Question, ResearchFinding } from '../types.js';
 import {
   dayKey,
   isDayKey,
@@ -40,14 +41,48 @@ function fail(...lines: string[]): ToolResult {
   return { ok: false, error: lines.join(' ') };
 }
 
-/** Zod's own messages are field-shaped; prefix them so the model knows which payload failed. */
+/**
+ * Zod's own messages are field-shaped; prefix them so the model knows which
+ * payload failed.
+ *
+ * Enum failures get collapsed. Zod spells out every permitted value, which for
+ * the 57-member equipment slot vocabulary is around a thousand characters per
+ * bad element — and a tool error is a repair instruction the model has to read,
+ * so burying the instruction in a wall of options makes it less repairable, not
+ * more. Name the field and the offending value; the vocabulary is already in
+ * the task message.
+ */
+/** Zod reports the path but not the offending value, so read it off the payload. */
+function valueAt(payload: unknown, path: PropertyKey[]): unknown {
+  let cursor: any = payload;
+  for (const step of path) {
+    if (cursor === null || cursor === undefined) return undefined;
+    cursor = cursor[step];
+  }
+  return cursor;
+}
+
+function compactIssue(path: string, message: string, received: unknown): string {
+  const enumMatch = /^Invalid option: expected one of (.+)$/.exec(message);
+  if (enumMatch) {
+    const count = enumMatch[1].split('|').length;
+    const got = typeof received === 'string' ? `"${received}"` : 'this value';
+    return `${path}: ${got} is not one of the ${count} permitted values`;
+  }
+  return `${path}: ${message}`;
+}
+
 function parseOr(schema: ZodType, payload: unknown, tool: string): { data?: any; error?: string } {
   const parsed = schema.safeParse(payload);
   if (parsed.success) return { data: parsed.data };
-  const issues = parsed.error.issues
-    .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
-    .join('; ');
-  return { error: `${tool}: payload rejected. ${issues}. Fix these fields and call again.` };
+  // Cap the list too: twenty field errors is already past the point of being
+  // actionable, and the model can call again once it has fixed those.
+  const all = parsed.error.issues.map((i) =>
+    compactIssue(i.path.join('.') || '(root)', i.message, valueAt(payload, i.path)),
+  );
+  const shown = all.slice(0, 20).join('; ');
+  const more = all.length > 20 ? ` (and ${all.length - 20} more)` : '';
+  return { error: `${tool}: payload rejected. ${shown}${more}. Fix these fields and call again.` };
 }
 
 function addDays(iso: string, n: number): string {
@@ -60,10 +95,34 @@ function addDays(iso: string, n: number): string {
 // L1 — write_itinerary
 // ---------------------------------------------------------------------------
 
+/**
+ * Three fields the trip text cannot supply and research cannot discover, so
+ * they must be asked. The question_ids are fixed because the check below looks
+ * for them by name: a prompt can be ignored, a handler check cannot.
+ */
+export const REQUIRED_ELICITATIONS: { id: string; field: string }[] = [
+  { id: 'bag-capacity', field: 'trip.bag_capacity_grams' },
+  { id: 'laundry-preference', field: 'trip.laundry_preference' },
+  { id: 'rental-openness', field: 'trip.rental_openness' },
+];
+
 export function writeItinerary(store: TripStore, payload: unknown): ToolResult {
   const { data, error } = parseOr(itinerarySchema, payload, 'write_itinerary');
   if (error) return fail(error);
   const it = data as Itinerary;
+
+  // Elicit rather than assume. Checked here rather than trusted to the prompt.
+  const notAsked = REQUIRED_ELICITATIONS.filter((r) => {
+    const q = store.get<Question>(questionKey(it.trip.trip_id, r.id));
+    return !q || q.status !== 'answered';
+  });
+  if (notAsked.length > 0) {
+    return fail(
+      `write_itinerary: ${notAsked.map((r) => r.field).join(', ')} ${notAsked.length === 1 ? 'was' : 'were'} never elicited.`,
+      `Call ask_user once for each, using question_id ${notAsked.map((r) => `"${r.id}"`).join(', ')}, then call write_itinerary again.`,
+      'These are not publicly knowable and must not be defaulted.',
+    );
+  }
 
   if (store.has(metaKey(it.trip.trip_id))) {
     return fail(
@@ -285,12 +344,13 @@ export function writeProfile(store: TripStore, tripId: string, payload: unknown)
     // The netting rule, enforced where it cannot be argued with. A capability
     // the leg supplies and reclaims must never become a requirement — that is
     // the failure that produces a wrong answer rather than a missing one.
-    const supplied = leg.equipment_provided_on_site.find(
-      (s) => s.toLowerCase() === e.capability_needed.toLowerCase(),
-    );
-    if (supplied) {
+    //
+    // Both sides are EquipmentSlot members, so this is set membership. It used
+    // to be a case-insensitive string compare, and "boots" quietly failed to
+    // match "ski boots" for three all-inclusive weeks.
+    if (leg.equipment_provided_on_site.includes(e.capability_needed)) {
       problems.push(
-        `${e.day_id}: "${e.capability_needed}" is in equipment_provided_on_site for leg ${leg.leg_id} — drop this entry`,
+        `${e.day_id}: ${e.capability_needed} (${slotLabel(e.capability_needed)}) is in equipment_provided_on_site for leg ${leg.leg_id} — drop this entry`,
       );
     }
   }
@@ -323,18 +383,62 @@ export function writeProfile(store: TripStore, tripId: string, payload: unknown)
 // L1 / L5 — ask_user
 // ---------------------------------------------------------------------------
 
-export function recordQuestion(store: TripStore, tripId: string, payload: unknown): ToolResult {
+/**
+ * Puts the question to the person and records the outcome. `null` from the
+ * asker means deferred: state is left unchanged apart from the record, so the
+ * question is not asked again.
+ */
+export type Asker = (q: {
+  question_id: string;
+  question: string;
+  finding: string;
+  what_it_changes: string;
+  options?: string[];
+  deferrable: boolean;
+}) => Promise<string | null>;
+
+export async function askUser(
+  store: TripStore,
+  tripId: string,
+  payload: unknown,
+  asker: Asker,
+  writtenBy = 'L1',
+): Promise<ToolResult & { answer?: string | null }> {
   const { data, error } = parseOr(askUserSchema, payload, 'ask_user');
   if (error) return fail(error);
-  const q = data as { question_id: string; question: string };
+  const q = data as Parameters<Asker>[0];
 
   const key = questionKey(tripId, q.question_id);
-  if (store.has(key)) {
-    return fail(
-      `ask_user: question ${q.question_id} was already asked and is recorded so it is not re-asked.`,
-      'Read it from state rather than asking again.',
-    );
+  const existing = store.get<Question>(key);
+  if (existing) {
+    // Rationed and never re-asked. A declined question stays declined.
+    return {
+      ok: true,
+      summary:
+        existing.status === 'answered'
+          ? `already answered: ${existing.answer}`
+          : `already ${existing.status}; not re-asking`,
+      keysWritten: [],
+      answer: existing.answer ?? null,
+    };
   }
-  store.put(key, { ...data, status: 'deferred', asked_at: new Date().toISOString() }, 'L5');
-  return { ok: true, summary: `question recorded: ${q.question_id}`, keysWritten: [key] };
+
+  const answer = await asker(q);
+  const record: Question = {
+    question_id: q.question_id,
+    asked: q.question,
+    status: answer === null ? 'deferred' : 'answered',
+    answer: answer ?? undefined,
+    asked_at: new Date().toISOString(),
+  };
+  // QUESTION keys are human-authored and survive a refresh, so overwrite is not
+  // a lifecycle violation; the store treats them accordingly.
+  store.put(key, { ...record, finding: q.finding, what_it_changes: q.what_it_changes }, writtenBy);
+
+  return {
+    ok: true,
+    summary: answer === null ? `deferred: ${q.question_id}` : `answered: ${answer}`,
+    keysWritten: [key],
+    answer,
+  };
 }

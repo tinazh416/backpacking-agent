@@ -10,6 +10,7 @@
  */
 
 import { loadAllPrompts } from './prompts.js';
+import type { Asker } from './tools/handlers.js';
 import { TripStore } from './store/store.js';
 import { runL1, TRIP_ID } from './stages/l1.js';
 import { runL2 } from './stages/l2.js';
@@ -21,6 +22,8 @@ export interface RunOptions {
   tripText: string;
   tripId?: string;
   stateDir?: string;
+  /** L1 elicits three fields it must not default. No asker, no run. */
+  asker: Asker;
 }
 
 export interface RunOutcome {
@@ -41,7 +44,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   let keyCount = 0;
 
   console.log('\n[L1] extract legs and days');
-  const l1 = await runL1(store, opts.tripText, tripId);
+  const l1 = await runL1(store, opts.tripText, tripId, opts.asker);
   keyCount += l1.keysWritten.length;
   console.log(`  ${l1.output.legs.length} legs, ${l1.output.days.length} days`);
   store.flush();
