@@ -22,6 +22,8 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **`laundry_access: "possible"` is not `"occasional"`.** An Airbnb that might have a machine is a different planning input from a hostel that charges for one. Sizing treats `possible` as `none` until L2.1 confirms.
 
+**L1 writes `possible` or `none`, never `frequent` or `occasional`.** Enforced in the Zod schema, not the prompt. Extraction cannot confirm a machine exists — that is a finding, and findings are L2.1's. L1 returned `frequent` for a "should have a machine" on its first real run, and because `possible` sizes as `none`, that is short kit on the leg nobody checked. Legs are write-once, so the resolution arrives as research and L4 reads it there.
+
 **L3 output is wardrobe-agnostic.** Slots describe function — "insulating midlayer, packable" — never products, never counts. L3 has no read access to the wardrobe and should not be given any.
 
 **L4 never calls a model.** It is pure functions over records. If you find yourself wanting a model there, the attribute vocabulary is too loose — fix that instead.

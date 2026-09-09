@@ -9,7 +9,7 @@ The pipeline runs end to end on `fixtures/trip-learn-french-and-ski.txt`:
 
 ## Stage status
 
-L1 is real. Everything after it is still stubbed, and nothing yet touches the
+L1 and L4 are real. L2 and L3 are still stubbed, and nothing yet touches the
 network.
 
 | Stage | State | What the stub does |
@@ -18,7 +18,7 @@ network.
 | L2.0 | stub | Hardcoded conditions findings per leg, all `climatology`. Fan-out shape is real: both branches concurrent, all six legs at once. |
 | L2.1 | stub | Hardcoded logistics findings per leg. |
 | L3 | stub | Hardcoded activity-type to capability-slot map. **The netting is real** and the tool rejects output that violates it. |
-| L4 | stub | Hardcoded requirements, gaps and weights. Loads and validates the real wardrobe, computes nothing. |
+| L4 | **real** | Pure functions. Laundry run, quantities, join, dispositions, weights. No model, no network. |
 | L5 | stub | Renders the plan and stops. No conversation, no questions asked. |
 | L6 | not built | Specified in spec section 8a. Needs a working L5 first. |
 
@@ -85,6 +85,71 @@ Christmas Day comes out `[social_evening, city]`, though the description asks
 for something presentable for a family Christmas. `social_evening` may well
 cover it; the point is that nothing distinguishes them, and `professional` is
 one of the three values §9 says a terrain model has no concept of.
+
+## L4
+
+Pure functions in `src/l4/`, no model and no network, in the order the rules
+are stated: resolve laundry, longest run, demand per slot, quantities, join,
+dispositions, weights.
+
+**37 tests**, the laundry run written first. The case that matters is a run
+crossing leg boundaries: three dry legs between two with machines is a 29-day
+run, and a per-leg calculation reports the longest single leg -- eight -- and is
+wrong by twenty-one days.
+
+Two pieces of data make the join possible without a model:
+
+- `satisfies` on every wardrobe item: which capability slots it can answer, best
+  first. Matching is an index lookup, and the score is just position in that
+  list, deliberately crude — a score that needs tuning is a judgment call
+  wearing a number.
+- `SLOT_SIZING` in `src/l4/sizing.ts`: wears between washes, one-per-trip or
+  laundry-cycle, and a replaceability fallback for gaps. Every judgment that
+  would otherwise need a model is a number stated once and arguable in review.
+
+Quantities are `ceil(days needed inside the run / wears) + 1`. Days *inside the
+run*, not the run length and not the trip length: a garment needed on four days
+of a twenty-day dry stretch is sized for four.
+
+Two slots had to be added to the vocabulary — `toiletries` and
+`device_charging`. Without them the wash kit and the phone charger answered no
+capability, so they were never assigned and silently vanished from the weight
+sum. Both appear on all six trips.
+
+### Two defects the first real L4 run exposed
+
+**`call_grade_connectivity` came out as `buy_before`.** None of the five
+sourcing dispositions apply to a video-call connection. Slots now carry
+`not_carried`, and those go to an accommodation section to confirm with the
+booking rather than into the gap list.
+
+**`snow_eye_protection` was `buy_before` on a `hard` replaceability default.**
+Mountain towns sell goggles. Now `easy`, and it comes out `buy_en_route` sourced
+to Chamonix — which is what the trip description says to do.
+
+### What is right on the France fixture
+
+Ski hardware generates **zero gaps** across all three UCPA legs. The dry run is
+**42 days across every leg**, which is the true answer while no laundry is
+confirmed, and it is why the plan says to confirm laundry before trusting a
+count. `buy_en_route` items name Chamonix as the sourcing window.
+
+`ski_helmet` comes out `buy_before` rather than `rent`, and that is the rule
+working: rent-before-buy applies to a **single-leg** need, and the helmet is
+needed on three. Renting one three times is worse than owning one.
+
+### What is still understated, and why
+
+Carried weight reads about 4.2 kg against a 12 kg ceiling. That is not L4 being
+wrong — L3 is still a stub whose slot table never asks for underwear, socks, a
+wash kit or the laptop, so there is nothing for L4 to weigh. The number will
+roughly triple when L3 is real. Peak daily carry has the same cause.
+
+**Leg count varies run to run** — 5, 6 and 7 across four L1 runs, as it decides
+whether two Annecy weeks are one leg or two and whether transfer days stand
+alone. Day count, contiguity and coverage are stable; only granularity moves.
+The prompt now says a change of role or daily load starts a new leg. BUILD.md's
+"6 legs" acceptance line should probably become a range.
 
 ## Two things the spec got wrong
 

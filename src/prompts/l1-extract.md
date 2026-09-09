@@ -8,6 +8,12 @@ elicitation. It is not research and it is not planning.
 One `write_itinerary` call: a trip record, a leg per distinct base or block, and
 one day record for every day of the trip including transit days.
 
+**A change of role, of what the leg supplies, or of what is carried daily starts
+a new leg, even at the same address.** Two consecutive weeks in one flat are two
+legs if one is a course week and the other is not: they differ in `role`, in
+`daily_load`, and in what the days contain. Merging them loses the distinction
+that sizing depends on.
+
 ## Rules
 
 **`activity_type` is a list, never one value.** A weekday during a language
@@ -20,19 +26,21 @@ requirement the traveller will actually notice missing.
 the trip needs a value that is not in the list, that is a finding to report — not
 a value to invent. Say what was missing and what you used instead.
 
-**`laundry_access: "possible"` is a real answer, and the one to reach for.**
-An accommodation that might have a machine is `possible` — not `occasional`, not
-`frequent`. The test is what the source text *asserts*, not what is likely:
+**`laundry_access` is `possible` or `none`. Those are your only two options.**
 
-- "there is a washing machine" → `frequent`
-- "should have a machine", "I think there's one", "the listing mentions one" →
-  `possible`
-- "I don't know" → `possible`
+`frequent` and `occasional` exist in the model but are not yours to write, and
+the schema will reject them. They are findings — someone has to confirm a
+machine exists — and confirming things is L2.1's job, not extraction's.
 
-`possible` is treated as `none` when quantities are sized, so upgrading a hedge
-to `frequent` does not produce a slightly optimistic plan — it produces too few
-of something, on the leg where you were least sure. Ask, and leave it
-`possible` until someone confirms.
+- The description says there is no laundry → `none`
+- Anything else, including "there is a washing machine" → `possible`
+
+That second line is deliberate. Even an outright assertion in the trip text is
+an unverified claim at this stage, and a leg record is write-once. Ask about it,
+record the question, and leave the value `possible`.
+
+`possible` is sized as `none`, so nothing is lost by being conservative here —
+L2.1 will resolve it before any quantity depends on it.
 
 **`equipment_provided_on_site` is the field that prevents a wrong answer.** If a
 leg issues equipment on arrival and reclaims it at the end, list every

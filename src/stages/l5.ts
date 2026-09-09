@@ -10,7 +10,8 @@
  */
 
 import { slotLabel } from '../types.js';
-import type { Day, Gap, MatchResult, ProfileEntry, Question, StageResult, Trip } from '../types.js';
+import type { Day, Gap, ProfileEntry, Question, StageResult, Trip } from '../types.js';
+import type { L4Output } from './l4.js';
 import { isDayKey, legKey, metaKey, questionsPrefix } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 import { readLegs } from './l2.js';
@@ -29,7 +30,7 @@ export async function runL5(
   store: TripStore,
   tripId: string,
   profile: ProfileEntry[],
-  match: MatchResult,
+  match: L4Output,
 ): Promise<StageResult<string>> {
   const trip = store.get<Trip>(metaKey(tripId))!;
   const legs = readLegs(store, tripId);
@@ -83,7 +84,13 @@ export async function runL5(
 
   // --- requirements ----------------------------------------------------------
   out.push(heading('Quantities'));
-  out.push('Every quantity carries its basis. stated-default is low confidence by definition.');
+  const dr = match.dry_run;
+  out.push(
+    dr.days > 0
+      ? `Longest run with no laundry: ${dr.days} days, ${dr.start} to ${dr.end}, across ${dr.legs.length} leg(s) -- ${dr.legs.join(' -> ')}.`
+      : 'Laundry is available every day, so nothing is sized against a dry run.',
+  );
+  out.push('Washable counts come from that run, not from trip length.');
   for (const r of match.requirements) {
     const run = r.longest_dry_run_days ? `, longest laundry-free run ${r.longest_dry_run_days}d` : '';
     const low = r.basis === 'stated-default' || r.confidence < 0.5 ? '  [low confidence]' : '';
@@ -143,10 +150,26 @@ export async function runL5(
     }
   }
 
+  if (match.accommodation.length > 0) {
+    out.push(heading('Accommodation requirements'));
+    out.push('Not packable. Confirm these with the booking rather than sourcing them.');
+    for (const a of match.accommodation) {
+      out.push(`  ${slotLabel(a.slot as never)}  (legs: ${a.legs.join(', ')})`);
+      out.push(`    ${a.rationale}`);
+    }
+  }
+
+  if (match.escalations.length > 0) {
+    out.push(heading('Escalate before reducing'));
+    out.push('A-tier and required items short of their quantity. Not to be cut quietly.');
+    for (const e of match.escalations) out.push(`  ${e}`);
+  }
+
   out.push('');
   out.push(rule());
-  out.push('STUB RUN. Every stage returned hardcoded data. No research was done,');
-  out.push('no quantity was computed, and no wardrobe was matched. See RUN-NOTES.md.');
+  out.push('L1 and L4 are real. L2 and L3 are stubs, so the research behind these');
+  out.push('numbers is hardcoded and no laundry has actually been confirmed.');
+  out.push('See RUN-NOTES.md.');
   out.push(rule());
 
   const report = out.join('\n');

@@ -47,79 +47,88 @@ function finding(
 }
 
 // --- L2.0 conditions --------------------------------------------------------
+//
+// Keyed by climate band rather than by leg id. Real L1 names its own legs and
+// splits them where it judges best, so a table keyed by leg id silently
+// returned nothing the moment L1 stopped being a stub.
 
-const CONDITIONS: Record<string, [string, number][]> = {
-  chamonix: [
-    ['Valley floor around 1035m. Late November daytime near freezing, overnight below. Damp rather than dry cold.', 0.6],
-    ['Ski areas not yet open at this date. Time on snow is unlikely this week.', 0.7],
+const BY_CLIMATE: Record<string, [string, number][]> = {
+  alpine_winter_low: [
+    ['Sheltered valley around 1000m. Late November daytime near freezing, overnight below. Damp rather than dry cold.', 0.6],
+    ['Lifts are typically not open this early in the season at valley resorts.', 0.55],
   ],
-  'val-thorens': [
-    ['2300m, above the treeline, no natural shelter. Wind exposure high across the whole area.', 0.7],
+  alpine_winter_high: [
+    ['Above the treeline with no natural shelter. Wind exposure high across the whole area.', 0.7],
     ['Range across a single day runs roughly -15C on an exposed lift to around +5C in the village.', 0.55],
     ['UV on snow at altitude is high even under cloud. Eye and skin protection is not optional.', 0.75],
-    ['Beginner instruction means long stationary periods and repeated contact with snow. Heat generation is low and wetting-out is the main failure.', 0.7],
   ],
-  tignes: [
-    ['2100m, largely above the treeline. Comparable exposure to Val Thorens, marginally more sheltered in Val Claret itself.', 0.6],
-    ['At initie level, more time moving and less standing than the beginner week.', 0.5],
-  ],
-  'annecy-course': [
-    ['Around 450m. December daytime close to freezing, damp, frequent low cloud.', 0.6],
-    ['Walking to class daily on wet pavement rather than snow.', 0.65],
-  ],
-  'annecy-christmas': [
-    ['Same band as the preceding week. No material change in conditions.', 0.6],
-  ],
-  'ucpa-newyear': [
-    ['High alpine, comparable to the earlier UCPA weeks. Coldest part of the trip on average.', 0.5],
+  cool_wet: [
+    ['Daytime close to freezing, damp, frequent low cloud. Wet pavement rather than snow.', 0.6],
+    ['Indoor and outdoor swing across a teaching day is wider than the outdoor range alone.', 0.5],
   ],
 };
+
+const DEFAULT_CONDITIONS: [string, number][] = [
+  ['No band-specific climatology in the stub. Treat as unresearched.', 0.2],
+];
 
 // --- L2.1 logistics ---------------------------------------------------------
+//
+// Derived from what the leg itself declares. Note what is NOT here: no finding
+// carries `resolves`, so no leg's laundry is confirmed and every one stays
+// `possible`. A stub must not invent a confirmation -- that is the whole point
+// of the field, and inventing one would hand L4 a shorter dry run than the
+// evidence supports.
 
-const LOGISTICS: Record<string, [string, number, string][]> = {
-  chamonix: [
-    ['Year-round town with full mountain retail. The easiest place on the trip to buy anything missing, and the last one before three weeks of resort pricing.', 0.8, 'trip description, corroborated by town profile'],
-    ['Laundry at the accommodation is unconfirmed. Treat as possible, not occasional, until someone checks.', 0.3, 'unconfirmed'],
-    ['Rental of ski outerwear is available in town but the ski areas are shut this week, so there is nothing to rent it for.', 0.6, 'town retail listings'],
-  ],
-  'val-thorens': [
-    ['Centre issues skis, boots, poles and a lift pass on arrival and reclaims them on the last morning. Meals are communal and included.', 0.85, 'operator description of its own inclusions'],
-    ['Helmet inclusion is not stated in the same list as skis and boots. Unconfirmed.', 0.25, 'absence of evidence, not evidence of absence'],
-    ['Dormitory rooms, and the description states the room does not lock. A laptop left in the room is unsecured for the week.', 0.8, 'trip description'],
-    ['Laundry at UCPA centres is unconfirmed and commonly absent or paid.', 0.3, 'unconfirmed'],
-    ['Resort retail is captive and priced accordingly. A poor place to buy anything forgotten.', 0.7, 'resort profile'],
-  ],
-  tignes: [
-    ['Same operator inclusions as Val Thorens: skis, boots, poles, lift pass, meals.', 0.85, 'operator description of its own inclusions'],
-    ['Laundry unconfirmed.', 0.3, 'unconfirmed'],
-  ],
-  'annecy-course': [
-    ['Accommodation is expected to have a washing machine, but the description says "should", not "does".', 0.45, 'trip description, hedged'],
-    ['Real town retail. A workable second sourcing option after Chamonix, though later in the trip.', 0.7, 'town profile'],
-    ['Cafes close around 19:00, so the 16:00-24:00 working block cannot happen outside the accommodation.', 0.8, 'trip description'],
-  ],
-  'annecy-christmas': [
-    ['Same accommodation as the preceding week. Laundry expectation carries over, still unconfirmed.', 0.45, 'trip description, hedged'],
-    ['Retail closed or reduced over the Christmas period. Not a sourcing window despite the town being suitable.', 0.6, 'seasonal closure, general'],
-  ],
-  'ucpa-newyear': [
-    ['Same operator inclusions again. Centre not named in the description, so the specific location is unconfirmed.', 0.5, 'operator pattern, location unconfirmed'],
-    ['Laundry unconfirmed.', 0.3, 'unconfirmed'],
-  ],
-};
+function logisticsFor(leg: Leg): [string, number, string][] {
+  const out: [string, number, string][] = [];
+
+  if (leg.equipment_provided_on_site.length > 0) {
+    out.push([
+      `Centre issues ${leg.equipment_provided_on_site.join(', ')} on arrival and reclaims them at the end.`,
+      0.85,
+      'operator description of its own inclusions',
+    ]);
+    out.push([
+      'Anything not named in the operator inclusions is unconfirmed rather than excluded. Absence of evidence is not evidence of absence.',
+      0.25,
+      'unconfirmed',
+    ]);
+  }
+
+  if (leg.laundry_access === 'possible') {
+    out.push([
+      `Laundry at ${leg.location} is unconfirmed. Stays "possible", which sizes as "none", until someone checks.`,
+      0.3,
+      'unconfirmed',
+    ]);
+  }
+
+  if (leg.daily_load === 'laptop_daily') {
+    out.push([
+      'Work happens at the accommodation on this leg, so desk and call-grade connectivity are requirements of the room rather than things to pack.',
+      0.7,
+      'trip description',
+    ]);
+  }
+
+  if (out.length === 0) {
+    out.push(['Nothing logistical recorded for this leg in the stub.', 0.2, 'stub']);
+  }
+  return out;
+}
 
 function batchesFor(
   legs: Leg[],
   topic: string,
-  table: Record<string, [string, number, string?][]>,
+  rows: (leg: Leg) => [string, number, string?][],
   defaultProvenance: string,
 ): ResearchBatch[] {
   return legs.map((leg) => ({
     leg_id: leg.leg_id,
     topic,
     as_of: AS_OF,
-    findings: (table[leg.leg_id] ?? []).map(([text, conf, prov]) =>
+    findings: rows(leg).map(([text, conf, prov]) =>
       finding(leg.leg_id, topic, text, conf, prov ?? defaultProvenance),
     ),
   }));
@@ -130,11 +139,11 @@ async function runBranch(
   tripId: string,
   legs: Leg[],
   topic: string,
-  table: Record<string, [string, number, string?][]>,
+  rows: (leg: Leg) => [string, number, string?][],
   defaultProvenance: string,
   stage: string,
 ): Promise<StageResult<ResearchBatch[]>> {
-  const batches = batchesFor(legs, topic, table, defaultProvenance);
+  const batches = batchesFor(legs, topic, rows, defaultProvenance);
 
   // Fan out across legs simultaneously. All six at once, not one after another.
   const results = await Promise.all(
@@ -168,7 +177,7 @@ export async function runL2(
 
   // L2.0 and L2.1 are independent, so they are issued together.
   return Promise.all([
-    runBranch(store, tripId, legs, 'conditions', CONDITIONS, 'climatology, regional', 'L2.0'),
-    runBranch(store, tripId, legs, 'logistics', LOGISTICS, 'operator and town sources', 'L2.1'),
+    runBranch(store, tripId, legs, 'conditions', (l) => BY_CLIMATE[l.climate_band] ?? DEFAULT_CONDITIONS, 'climatology, regional', 'L2.0'),
+    runBranch(store, tripId, legs, 'logistics', logisticsFor, 'operator and town sources', 'L2.1'),
   ]);
 }

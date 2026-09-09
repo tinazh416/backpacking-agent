@@ -1,0 +1,105 @@
+/**
+ * The longest run of consecutive days with no laundry, across leg boundaries.
+ *
+ * Pure functions. No model, no network, no store. Quantities come from here and
+ * from nowhere else -- never from trip length, never from a model.
+ *
+ * The mistake this exists to prevent is computing the run per leg. A six-week
+ * trip through three bases with no machine has one twenty-day run, not three
+ * seven-day ones, and the per-leg answer is wrong in the direction that leaves
+ * someone short.
+ */
+
+import type { Day, LaundryAccess, Leg, ResearchFinding } from '../types.js';
+
+export interface LaundryDay {
+  date: string;
+  leg_id: string;
+  hasLaundry: boolean;
+}
+
+export interface DryRun {
+  days: number;
+  /** Empty strings when the run is zero-length. */
+  start: string;
+  end: string;
+  /** Legs the run touches, in date order. More than one is the normal case. */
+  legs: string[];
+}
+
+const EMPTY: DryRun = { days: 0, start: '', end: '', legs: [] };
+
+/**
+ * `possible` means nobody has checked, and sizing treats that as `none`. A
+ * research record keyed by a later `as_of` overrides it; research is
+ * append-only, so the most recent one wins rather than the last one written.
+ */
+export function effectiveLaundryAccess(leg: Leg, research: ResearchFinding[]): LaundryAccess {
+  const resolutions = research
+    .filter((f) => f.leg_id === leg.leg_id && f.resolves?.field === 'laundry_access')
+    .sort((a, b) => a.as_of.localeCompare(b.as_of));
+
+  const latest = resolutions[resolutions.length - 1];
+  if (latest) return latest.resolves!.value as LaundryAccess;
+
+  return leg.laundry_access === 'possible' ? 'none' : leg.laundry_access;
+}
+
+/**
+ * Which days have laundry. `occasional` counts: rationed or paid access is
+ * still access, and the run only cares whether the count resets.
+ */
+export function laundryDaysFor(
+  legs: Leg[],
+  days: Day[],
+  resolved: Map<string, LaundryAccess>,
+): LaundryDay[] {
+  const access = new Map<string, LaundryAccess>();
+  for (const leg of legs) {
+    const r = resolved.get(leg.leg_id);
+    access.set(leg.leg_id, r ?? (leg.laundry_access === 'possible' ? 'none' : leg.laundry_access));
+  }
+
+  return days.map((d) => {
+    const a = access.get(d.leg_id) ?? 'none';
+    return { date: d.date, leg_id: d.leg_id, hasLaundry: a === 'frequent' || a === 'occasional' };
+  });
+}
+
+/** Resolutions per leg, read off research rather than passed in by hand. */
+export function resolveLaundry(legs: Leg[], research: ResearchFinding[]): Map<string, LaundryAccess> {
+  return new Map(legs.map((leg) => [leg.leg_id, effectiveLaundryAccess(leg, research)]));
+}
+
+export function longestLaundryFreeRun(days: LaundryDay[]): DryRun {
+  if (days.length === 0) return EMPTY;
+
+  // Date order, not input order. Legs arrive sorted but days within a store
+  // scan do not have to be, and a run computed over shuffled days is silently
+  // wrong rather than obviously wrong.
+  const ordered = [...days].sort((a, b) => a.date.localeCompare(b.date));
+
+  let best = EMPTY;
+  let runStart = -1;
+
+  const close = (endIndex: number) => {
+    if (runStart < 0) return;
+    const length = endIndex - runStart + 1;
+    // Strictly greater, so the earliest of two equal runs is the one reported.
+    if (length > best.days) {
+      const slice = ordered.slice(runStart, endIndex + 1);
+      const legs: string[] = [];
+      for (const d of slice) if (legs[legs.length - 1] !== d.leg_id) legs.push(d.leg_id);
+      best = { days: length, start: slice[0].date, end: slice[slice.length - 1].date, legs };
+    }
+    runStart = -1;
+  };
+
+  ordered.forEach((day, i) => {
+    if (day.hasLaundry) close(i - 1);
+    else if (runStart < 0) runStart = i;
+  });
+  close(ordered.length - 1);
+
+  return best;
+}

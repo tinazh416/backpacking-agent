@@ -1,135 +1,90 @@
 /**
- * L4 — join the wardrobe onto the profile.
+ * L4 — join the wardrobe onto the profile. REAL.
  *
- * STUB. Hardcoded matches, requirements, gaps and weights. The wardrobe is
- * loaded and validated for real, because that is where the schema either fits
- * the file or does not, but nothing here is computed yet.
+ * Deterministic code, start to finish. No model call, no network, no prompt.
+ * If this file ever wants a model, the attribute vocabulary is too loose --
+ * `src/l4/sizing.ts` or the `satisfies` lists in the wardrobe -- and that is
+ * what to fix instead.
  *
- * L4 never calls a model, stubbed or real. It is pure functions over records.
- * If this file ever wants a model, the attribute vocabulary is too loose and
- * that is what needs fixing.
- *
- * NOT YET BUILT, and the order to build it in:
- *   1. longest laundry-free run, across leg boundaries  <- first, per CLAUDE.md
- *   2. quantity arithmetic from that run, plus a buffer
- *   3. capability-to-item matching with a match_score threshold
- *   4. disposition rules (buy_before / buy_en_route / rent / substitute)
- *   5. weight sums, carried vs peak daily carry
+ * Order matters and is the order the rules are stated in:
+ *   1. resolve laundry per leg, treating `possible` as `none`
+ *   2. longest laundry-free run, ACROSS leg boundaries
+ *   3. what the profile demands, per slot
+ *   4. quantities, from the run and nothing else
+ *   5. the join, then a disposition for whatever is short
+ *   6. weights, carried and peak daily reported separately
  */
 
 import { readFileSync } from 'node:fs';
-import type { Gap, Item, MatchResult, ProfileEntry, Requirement, StageResult } from '../types.js';
+import type { Day, Item, Leg, MatchResult, ProfileEntry, ResearchFinding, StageResult } from '../types.js';
 import { wardrobeSchema } from '../schemas.js';
-import { matchKey, requirementKey } from '../store/keys.js';
+import { isDayKey, isLegKey, legsPrefix, matchKey, metaKey, requirementKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
+import type { Trip } from '../types.js';
+import { laundryDaysFor, longestLaundryFreeRun, resolveLaundry } from '../l4/laundry.js';
+import { demandFrom, joinWardrobe, requirementsFrom } from '../l4/match.js';
+import { weightReport } from '../l4/weight.js';
 
 export function loadWardrobe(path = 'specs/wardrobe.json'): Item[] {
   const raw = JSON.parse(readFileSync(path, 'utf8'));
   const parsed = wardrobeSchema.safeParse(raw);
   if (!parsed.success) {
-    const issues = parsed.error.issues
-      .map((i) => `${i.path.join('.')}: ${i.message}`)
-      .join('; ');
+    const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`${path} does not match the Item schema. ${issues}`);
   }
   return parsed.data.items as Item[];
 }
 
-/**
- * Placeholder. The real one walks days in date order across all legs, treating
- * laundry_access "possible" as "none" until L2.1 confirms, and returns the
- * longest run with no laundry — crossing leg boundaries, which is the case the
- * naive per-leg version gets wrong.
- *
- * This is the first thing to write a unit test for, against the France fixture.
- */
-function longestLaundryFreeRun(): { days: number; stubbed: true } {
-  return { days: 21, stubbed: true };
+export interface L4Output extends MatchResult {
+  dry_run: { days: number; start: string; end: string; legs: string[] };
+  escalations: string[];
+  accommodation: { slot: string; rationale: string; legs: string[] }[];
 }
 
 export async function runL4(
   store: TripStore,
   tripId: string,
   profile: ProfileEntry[],
-): Promise<StageResult<MatchResult>> {
+): Promise<StageResult<L4Output>> {
+  const trip = store.get<Trip>(metaKey(tripId));
+  if (!trip) throw new Error('L4: no trip in state. L1 must run first.');
+
+  const legs = store.keys(legsPrefix(tripId)).filter(isLegKey).map((k) => store.get<Leg>(k)!)
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const days = store.keys(legsPrefix(tripId)).filter(isDayKey).map((k) => store.get<Day>(k)!)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  // Research is append-only and keyed by as_of; the batches hold the findings.
+  const research: ResearchFinding[] = store
+    .keys(legsPrefix(tripId))
+    .filter((k) => k.includes('#RESEARCH#'))
+    .flatMap((k) => store.get<{ findings: ResearchFinding[] }>(k)?.findings ?? []);
+
+  const resolved = resolveLaundry(legs, research);
+  const run = longestLaundryFreeRun(laundryDaysFor(legs, days, resolved));
+
+  const dayToLeg = new Map(days.map((d) => [d.day_id, d.leg_id]));
+  const dayToDate = new Map(days.map((d) => [d.day_id, d.date]));
+
+  const demand = demandFrom(profile, dayToLeg, dayToDate, run);
+  const requirements = requirementsFrom(tripId, demand, run);
+
   const wardrobe = loadWardrobe();
-  const run = longestLaundryFreeRun();
+  const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs);
+  const weight = weightReport(join.carried, legs, days, trip.bag_capacity_grams);
 
-  // Hardcoded. Every number below is placeholder data, not a computation.
-  const requirements: Requirement[] = [
-    {
-      trip_id: tripId,
-      slot_role: 'baselayer_top',
-      qty_required: run.days > 14 ? 4 : 3,
-      basis: 'laundry-cycle',
-      longest_dry_run_days: run.days,
-      rationale: 'STUB. Real value comes from the longest laundry-free run across leg boundaries, plus a buffer.',
-      confidence: 0.2,
-    },
-    {
-      trip_id: tripId,
-      slot_role: 'presentable_top_video_call',
-      qty_required: 2,
-      basis: 'stated-default',
-      rationale: 'STUB. Sized against work days, not against the number of professional days.',
-      confidence: 0.2,
-    },
-    {
-      trip_id: tripId,
-      slot_role: 'power_adapter',
-      qty_required: 1,
-      basis: 'one-per-trip',
-      rationale: 'STUB.',
-      confidence: 0.2,
-    },
-  ];
-
-  const gaps: Gap[] = [
-    {
-      trip_id: tripId,
-      capability_needed: 'waterproof_shell',
-      recommendation: 'rent',
-      reasoning: 'STUB. Needed on ski legs only and rents easily at the resort, so rent is preferred over buy.',
-      sourcing_window: 'val-thorens',
-    },
-    {
-      trip_id: tripId,
-      capability_needed: 'power_adapter',
-      recommendation: 'buy_en_route',
-      reasoning: 'STUB. Trivially replaceable locally.',
-      sourcing_window: 'chamonix',
-    },
-    {
-      trip_id: tripId,
-      capability_needed: 'prescription_medication',
-      recommendation: 'buy_before',
-      reasoning: 'STUB. replaceable_locally is "no", so this is buy_before regardless of cost.',
-    },
-    {
-      trip_id: tripId,
-      capability_needed: 'ski_helmet',
-      recommendation: 'rent',
-      reasoning: 'STUB. Whether this is a gap at all depends on the unanswered question about UCPA inclusions.',
-      sourcing_window: 'val-thorens',
-    },
-  ];
-
-  const result: MatchResult = {
-    matches: [],
+  const output: L4Output = {
+    matches: join.matches,
     requirements,
-    gaps,
-    weight: {
-      carried_grams: 11_400,
-      peak_daily_carry_grams: 3_200,
-      peak_daily_carry_day: 'chamonix-d02',
-      capacity_grams: 12_000,
-      over_capacity_grams: 0,
-    },
+    gaps: join.gaps,
+    weight,
+    dry_run: { days: run.days, start: run.start, end: run.end, legs: run.legs },
+    escalations: join.escalations,
+    accommodation: join.accommodation,
   };
 
-  const keys: string[] = [];
-  store.put(matchKey(tripId), result, 'L4');
-  keys.push(matchKey(tripId));
+  const keys: string[] = [matchKey(tripId)];
+  store.put(matchKey(tripId), output, 'L4');
   for (const r of requirements) {
     const key = requirementKey(tripId, r.slot_role ?? r.item_id ?? 'unknown');
     if (store.has(key)) store.invalidate(key);
@@ -138,8 +93,9 @@ export async function runL4(
   }
 
   console.log(
-    `  [L4] wardrobe ${wardrobe.length} items, profile ${profile.length} entries, ` +
-      `${gaps.length} gaps (all hardcoded)`,
+    `  [L4] laundry-free run ${run.days}d across ${run.legs.length} leg(s)` +
+      (run.days > 0 ? ` (${run.start} to ${run.end})` : '') +
+      `; ${requirements.length} requirements, ${join.matches.length} matches, ${join.gaps.length} gaps`,
   );
-  return { stage: 'L4', stubbed: true, keysWritten: keys, output: result };
+  return { stage: 'L4', stubbed: false, keysWritten: keys, output };
 }

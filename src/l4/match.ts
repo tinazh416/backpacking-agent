@@ -1,0 +1,251 @@
+/**
+ * The wardrobe join and the sourcing dispositions.
+ *
+ * Pure functions over records. No model here, ever -- if this file starts
+ * wanting one, the attribute vocabulary in `sizing.ts` or the `satisfies` lists
+ * in the wardrobe are too loose, and that is what to fix.
+ *
+ * Every rule below is one CLAUDE.md states as living in code rather than in a
+ * prompt, in the order it states them.
+ */
+
+import type {
+  EquipmentSlot,
+  Gap,
+  Item,
+  Leg,
+  LocalAvailability,
+  MatchEntry,
+  ProfileEntry,
+  Recommendation,
+  Requirement,
+} from '../types.js';
+import { SLOT_DEFS } from '../types.js';
+import { SLOT_SIZING, quantityFor } from './sizing.js';
+import type { DryRun } from './laundry.js';
+
+export interface SlotDemand {
+  slot: EquipmentSlot;
+  /** Days anywhere in the trip that require it. */
+  totalDays: number;
+  /** Days inside the longest laundry-free run that require it. Drives quantity. */
+  daysInRun: number;
+  legs: string[];
+  necessity: 'required' | 'recommended' | 'optional';
+  rationale: string;
+  confidence: number;
+}
+
+/** What the profile actually asks for, collapsed per slot. */
+export function demandFrom(
+  profile: ProfileEntry[],
+  dayToLeg: Map<string, string>,
+  dayToDate: Map<string, string>,
+  run: DryRun,
+): SlotDemand[] {
+  const bySlot = new Map<string, SlotDemand>();
+  const rank = { required: 3, recommended: 2, optional: 1 } as const;
+
+  for (const e of profile) {
+    const date = dayToDate.get(e.day_id);
+    const legId = dayToLeg.get(e.day_id);
+    const existing = bySlot.get(e.capability_needed);
+    const inRun = date !== undefined && run.days > 0 && date >= run.start && date <= run.end;
+
+    if (!existing) {
+      bySlot.set(e.capability_needed, {
+        slot: e.capability_needed,
+        totalDays: 1,
+        daysInRun: inRun ? 1 : 0,
+        legs: legId ? [legId] : [],
+        necessity: e.necessity,
+        rationale: e.rationale,
+        confidence: e.confidence,
+      });
+      continue;
+    }
+    existing.totalDays++;
+    if (inRun) existing.daysInRun++;
+    if (legId && !existing.legs.includes(legId)) existing.legs.push(legId);
+    // Keep the most demanding necessity and the reasoning that came with it.
+    if (rank[e.necessity] > rank[existing.necessity]) {
+      existing.necessity = e.necessity;
+      existing.rationale = e.rationale;
+    }
+    existing.confidence = Math.min(existing.confidence, e.confidence);
+  }
+
+  return [...bySlot.values()].sort((a, b) => a.slot.localeCompare(b.slot));
+}
+
+export function requirementsFrom(tripId: string, demand: SlotDemand[], run: DryRun): Requirement[] {
+  return demand.map((d) => {
+    const sizing = SLOT_SIZING[d.slot];
+    const qty = quantityFor(d.slot, d.daysInRun);
+    const basis =
+      sizing.sizing === 'laundry-cycle'
+        ? 'laundry-cycle'
+        : sizing.sizing === 'per-day'
+          ? 'per-day'
+          : 'one-per-trip';
+
+    const rationale =
+      basis === 'laundry-cycle'
+        ? `${d.daysInRun} of the ${run.days} days in the longest laundry-free run need this, at ${sizing.wears_between_washes ?? 1} wear(s) each, plus one spare.`
+        : `Needed on ${d.totalDays} day(s) across ${d.legs.length} leg(s). ${d.rationale}`;
+
+    return {
+      trip_id: tripId,
+      slot_role: d.slot,
+      qty_required: qty,
+      basis,
+      ...(basis === 'laundry-cycle' ? { longest_dry_run_days: run.days } : {}),
+      rationale,
+      confidence: d.confidence,
+    };
+  });
+}
+
+export interface JoinResult {
+  matches: MatchEntry[];
+  gaps: Gap[];
+  /** Slots that are conditions of the accommodation rather than things to pack. */
+  accommodation: { slot: EquipmentSlot; rationale: string; legs: string[] }[];
+  /** Slot -> how many of it are actually carried, after matching. */
+  carried: Map<EquipmentSlot, { item: Item; quantity: number }[]>;
+  escalations: string[];
+}
+
+/**
+ * Assign owned items to slots. An item earlier in its own `satisfies` list is a
+ * better answer for that slot than one that lists it third, which is the whole
+ * of the scoring -- deliberately crude, because a score that needs tuning is a
+ * judgment call wearing a number.
+ */
+function score(item: Item, slot: EquipmentSlot): number {
+  const index = (item.satisfies ?? []).indexOf(slot);
+  if (index < 0) return 0;
+  return index === 0 ? 1 : Math.max(0.5, 1 - index * 0.2);
+}
+
+const MATCH_THRESHOLD = 0.5;
+
+export function joinWardrobe(
+  tripId: string,
+  demand: SlotDemand[],
+  requirements: Requirement[],
+  wardrobe: Item[],
+  legs: Leg[],
+): JoinResult {
+  const matches: MatchEntry[] = [];
+  const gaps: Gap[] = [];
+  const accommodation: JoinResult['accommodation'] = [];
+  const carried = new Map<EquipmentSlot, { item: Item; quantity: number }[]>();
+  const escalations: string[] = [];
+  const qtyBySlot = new Map(requirements.map((r) => [r.slot_role!, r.qty_required]));
+  // An item can only be worn once at a time. Track what is already committed so
+  // one shirt does not answer three slots at full quantity.
+  const committed = new Map<string, number>();
+
+  for (const d of demand) {
+    // Not packable, so no join, no gap and no weight -- it goes to the plan as
+    // something to confirm with the booking.
+    if (SLOT_SIZING[d.slot].not_carried) {
+      accommodation.push({ slot: d.slot, rationale: d.rationale, legs: d.legs });
+      continue;
+    }
+    const needed = qtyBySlot.get(d.slot) ?? 0;
+    if (needed === 0) continue;
+
+    const candidates = wardrobe
+      .map((item) => ({ item, s: score(item, d.slot) }))
+      .filter((c) => c.s >= MATCH_THRESHOLD)
+      .sort((a, b) => b.s - a.s);
+
+    let outstanding = needed;
+    const assigned: { item: Item; quantity: number }[] = [];
+
+    for (const c of candidates) {
+      if (outstanding <= 0) break;
+      const free = c.item.quantity_owned - (committed.get(c.item.item_id) ?? 0);
+      if (free <= 0) continue;
+      const take = Math.min(free, outstanding);
+      committed.set(c.item.item_id, (committed.get(c.item.item_id) ?? 0) + take);
+      assigned.push({ item: c.item, quantity: take });
+      matches.push({
+        capability_needed: d.slot,
+        item_id: c.item.item_id,
+        match_score: c.s,
+        rationale: `${c.item.name} covers ${SLOT_DEFS[d.slot].label}; ${take} of ${needed} needed.`,
+      });
+      outstanding -= take;
+    }
+
+    if (assigned.length > 0) carried.set(d.slot, assigned);
+
+    if (outstanding > 0) {
+      const owned = assigned[0]?.item;
+      gaps.push(
+        disposition(tripId, d, outstanding, owned, legs, needed),
+      );
+      // A-tier escalates before any reduction. Recorded here; L5 raises it.
+      if (owned?.criticality === 'A' || d.necessity === 'required') {
+        escalations.push(
+          `${SLOT_DEFS[d.slot].label}: short ${outstanding} of ${needed}, and the profile marks it ${d.necessity}.`,
+        );
+      }
+    }
+  }
+
+  return { matches, gaps, accommodation, carried, escalations };
+}
+
+/**
+ * Which of the five dispositions. Rule order matters and is the order CLAUDE.md
+ * gives: never-replaceable outranks everything, rent-before-buy applies only to
+ * a single-leg need, easy-to-replace defaults to en route.
+ */
+export function disposition(
+  tripId: string,
+  d: SlotDemand,
+  shortfall: number,
+  owned: Item | undefined,
+  legs: Leg[],
+  needed: number,
+): Gap {
+  const slotDef = SLOT_DEFS[d.slot];
+  const sizing = SLOT_SIZING[d.slot];
+  const replaceable: LocalAvailability = owned?.replaceable_locally ?? sizing.typically_replaceable;
+  const rentable: LocalAvailability = owned?.rentable_locally ?? slotDef.typically_rentable;
+  const singleLeg = d.legs.length === 1;
+
+  let recommendation: Recommendation;
+  let reasoning: string;
+
+  if (replaceable === 'no') {
+    recommendation = 'buy_before';
+    reasoning = `Not replaceable locally, so this is buy_before regardless of cost or weight. Short ${shortfall} of ${needed}.`;
+  } else if (rentable === 'easy' && singleLeg) {
+    recommendation = 'rent';
+    reasoning = `Needed on one leg only (${d.legs[0]}) and rents easily there, so renting beats buying for a single trip.`;
+  } else if (replaceable === 'easy') {
+    recommendation = 'buy_en_route';
+    reasoning = `Replaceable locally without difficulty, so there is no reason to carry it from home. Short ${shortfall} of ${needed}.`;
+  } else {
+    recommendation = 'buy_before';
+    reasoning = `Hard to replace locally and needed across ${d.legs.length} leg(s), so source it before leaving. Short ${shortfall} of ${needed}.`;
+  }
+
+  const gap: Gap = { trip_id: tripId, capability_needed: d.slot, recommendation, reasoning };
+
+  if (recommendation === 'buy_en_route' || recommendation === 'rent') {
+    // Earliest leg at or before the first day it is needed. Not all en-route
+    // legs are equal, and L2.1 is meant to say which have real retail; until it
+    // does, earliest is the honest answer rather than a guessed one.
+    const firstNeeded = d.legs[0];
+    const idx = legs.findIndex((l) => l.leg_id === firstNeeded);
+    gap.sourcing_window = idx > 0 ? legs[0].leg_id : (firstNeeded ?? legs[0]?.leg_id);
+  }
+
+  return gap;
+}

@@ -16,6 +16,7 @@ import {
   CLIMATE_BANDS,
   CRITICALITY,
   DAILY_LOADS,
+  DECLARED_LAUNDRY_ACCESS,
   EQUIPMENT_SLOTS,
   ELEVATION_BANDS,
   EXPOSURES,
@@ -97,7 +98,11 @@ export const legSchema = z.object({
   role: z.string(),
   accommodation: z.string(),
   climate_band: z.enum(CLIMATE_BANDS),
-  laundry_access: z.enum(LAUNDRY_ACCESS),
+  // L1 declares possible or none only. Confirming a machine exists is L2.1's
+  // job, and a leg key is write-once, so a wrong value here is permanent.
+  laundry_access: z.enum(DECLARED_LAUNDRY_ACCESS, {
+    error: 'must be "possible" or "none". L1 cannot confirm laundry; "frequent" and "occasional" are findings for L2.1. Anything the description does not assert outright is "possible".',
+  }),
   carry_mode: z.enum(CARRY_MODES),
   // Closed vocabulary, shared with L3 output so netting can compare members.
   equipment_provided_on_site: z.array(z.enum(EQUIPMENT_SLOTS)),
@@ -132,6 +137,9 @@ export const researchFindingSchema = z.object({
   confidence,
   provenance: z.string().min(1),
   conflicts_with: z.array(z.string()).optional(),
+  resolves: z
+    .object({ field: z.literal('laundry_access'), value: z.enum(LAUNDRY_ACCESS) })
+    .optional(),
 });
 
 export const researchBatchSchema = z.object({
@@ -189,6 +197,7 @@ export const itemSchema = z.object({
   contingency: z.boolean().optional(),
   condition_note: z.string().optional(),
   notes: z.string().optional(),
+  satisfies: z.array(z.enum(EQUIPMENT_SLOTS)).default([]),
 });
 
 export const wardrobeSchema = z.object({
