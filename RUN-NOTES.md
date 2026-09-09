@@ -199,6 +199,79 @@ The plan is telling the truth about what the evidence supports. It is also,
 correctly, the loudest possible argument for answering the deferred laundry
 question. Confirming the two Annecy weeks alone cuts the run from 42 days to 20.
 
+## The Kilimanjaro fixture
+
+`fixtures/trip-kilimanjaro.txt`. Added as a third acceptance fixture. Nothing
+has been run against it yet and no vocabulary has been widened for it -- a
+fixture needing a value that is not there is a finding to record, so here they
+are.
+
+### What it exercises that already works
+
+`hub_and_spoke` fits: Moshi holds the full inventory, the mountain and the
+safari carry subsets. The rent-before-buy rule answers the traveller's own
+headline question without any change -- the outfitter's rentals (down jacket,
+four-season bag, mat, poles, gaiters, duffel) are needed on **one leg**, which is
+precisely the single-leg condition, so they should come back `rent` while
+anything spanning Moshi, mountain and safari should not. Supplied items (tent,
+cooking, meals, water treatment, toilet, mess) net out and must generate no gap
+of any disposition.
+
+It should raise **no scope flag**. The route needs no technical skill, and owning
+nothing rated for -20C is a gear gap rather than a competence one. Mount Baker
+flags and this does not; a run that flags both has lost the distinction.
+
+### The gap that matters: two bags that behave differently
+
+`daily_load` is one value per leg. On the mountain there are two carries at once:
+
+- a **duffel**, portered, hard limit **15kg**, and *inaccessible between camps* --
+  it arrives in the evening
+- a **daypack**, carried all day, which must hold anything needed between
+  breakfast and camp
+
+`daypack_only` records what is carried and nothing else. It cannot say the duffel
+exists, that it has its own ceiling, or that its contents are unavailable for
+ten hours a day. So the fixture's most concrete instruction -- *prescription
+altitude medication and the first aid kit must be in the daypack, not the
+duffel* -- **cannot be expressed in the data model at all**. Neither can the
+15kg limit: `Trip` has a single `bag_capacity_grams`, and this trip has three
+ceilings (airline, duffel, daypack).
+
+This is the France `daily_load` insight one step further, and it wants a model
+decision rather than a quiet enum addition. A sketch, not a commitment: carries
+as a first-class list per leg, each with a capacity and an accessibility window,
+with requirements assigned to one.
+
+### Vocabulary the fixture wants and does not have
+
+Recorded, **not added**:
+
+- **`elevation_band`** stops at `alpine`, which currently covers Val Thorens at
+  2,300m. Uhuru is 5,895m with half the oxygen of sea level. One value cannot
+  carry both.
+- **`climate_band`** has no moorland band (3,500-4,000m, strong sun by day,
+  freezing at night) and nothing for extreme altitude. `cold_altitude` is n=1
+  from Acatenango at 3,976m -- a reasonable match for the alpine desert section
+  and a poor one for the summit.
+- **Equipment slots** missing: `headlamp` (a midnight start, and safety-critical),
+  `trekking_poles` (`ski_poles` is not the same slot), `gaiters`,
+  `porter_duffel`, insulated water carry (the fixture says bottles and hoses
+  freeze), and expedition-weight insulation -- a -20C down jacket is not the
+  `insulating_midlayer` slot. A portable toilet is supplied and so needs a slot
+  purely to be nettable.
+- **Safari** collapses to `day_tour`, losing neutral colours, dust and long
+  hours seated. Two days of it, which is the fixture's own argument against
+  carrying anything safari-specific.
+
+### One rule that will misfire
+
+`rentable_locally` and `typically_rentable` are global properties. Moshi is
+explicitly a cheap rental market and the mountain is nowhere at all, so
+rentability is per-leg here. Research can resolve laundry through `resolves`,
+but that field only accepts `laundry_access`. Rentability has no equivalent
+channel, so L2.1 cannot tell L4 what Moshi is for.
+
 ## Two things the spec got wrong
 
 **Both are now fixed.** They are kept here because the reasoning is what matters

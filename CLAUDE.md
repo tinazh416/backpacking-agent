@@ -88,6 +88,12 @@ Zod validates shape. Anything requiring knowledge of the itinerary — day cover
 
 `specs/trip-to-plan.json` (Mount Baker) is secondary, kept for scope detection only. It must produce BOTH a flag naming glacier travel AND a full plan, with technical gear recommended as rent rather than buy.
 
+`fixtures/trip-kilimanjaro.txt` is the third, and it is the one that breaks the model rather than exercising it. Fourteen days, an eight-day portered trek, five climate zones, a summit day spanning -20C to warm and humid, and a safari on the end. Read the findings in `RUN-NOTES.md` before planning work against it.
+
+Two things it must get right, because they are the questions the traveller actually asked: what the outfitter **provides** must be netted and never appear as a gap, and what the outfitter **rents** must come back as `rent` rather than `buy` — single-leg use is exactly the case the rule exists for. It must **not** raise a scope flag: the route needs no technical skill, and owning nothing rated for -20C is a gear gap, not a competence one. Flagging it would be the over-correction the boundary rule warns about.
+
+The two-bag problem is the part the data model cannot currently express. Do not widen anything to accommodate it without deciding the model change first.
+
 ## When adding a stage or tool
 
 1. Type it in `src/types.ts` first
