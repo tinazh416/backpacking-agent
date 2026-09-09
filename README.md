@@ -114,10 +114,10 @@ research calls. `npm run resume` is a couple of dollars.
       spec-v2.md          deferred scope
       wardrobe.json       what the traveller owns, and which slots each item answers
       trip-itineraries.md five past trips the vocabularies were derived from
-      trip-to-plan.json   Mount Baker — scope-detection fixture
     fixtures/
-      trip-learn-french-and-ski.txt   primary
+      trip-learn-french-and-ski.txt   primary — the only one ever run
       trip-kilimanjaro.txt            the one that breaks the model
+      trip-to-plan.json               Mount Baker — scope detection, not runnable
 
 ## Invariants
 
@@ -331,7 +331,12 @@ vocabulary cannot yet tell upper-body presentability from a full outfit.
   expressed at all. Written up in `RUN-NOTES.md`; needs a model change, not an
   enum.
 - **Two of the three fixtures have never been run.** Only the France trip has.
-  Kilimanjaro and Mount Baker are specified and untouched.
+  Kilimanjaro is prose and could be run tomorrow. Mount Baker cannot: it is
+  pre-parsed where the entrypoint expects prose, and v1-shaped where the model
+  moved on — `pattern: "single_echelon"` is not in the enum, `elevation_band`
+  and `exposure` are free text, and most of what v1.1 added to legs and trips is
+  absent. Testing criterion 11 means writing a prose fixture from its
+  description, not repairing the file.
 - **L6 runs one pass.** `MAX_PASSES` is declared and never enforced; the loop
   reacts to one round of answers and stops rather than iterating to a stop
   condition.

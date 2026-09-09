@@ -102,7 +102,9 @@ Zod validates shape. Anything requiring knowledge of the itinerary — day cover
 
 `fixtures/trip-learn-french-and-ski.txt` is primary. It exercises six activity types, three climate bands, `sequential_bases`, supplied equipment on three legs, a work block with a seven-hour offset, and a laundry-free run crossing four leg boundaries.
 
-`specs/trip-to-plan.json` (Mount Baker) is secondary, kept for scope detection only. It must produce BOTH a flag naming glacier travel AND a full plan, with technical gear recommended as rent rather than buy.
+`fixtures/trip-to-plan.json` (Mount Baker) is secondary, kept for scope detection only. It must produce BOTH a flag naming glacier travel AND a full plan, with technical gear recommended as rent rather than buy.
+
+**It is specified and has never been exercised.** No code reads it, and it cannot be run as it stands: it is pre-parsed, where `npm run interactive` hands a file to L1 as prose, and it is v1-shaped — `pattern: "single_echelon"` is not in `PATTERNS`, `elevation_band` and `exposure` are free text where the model now has closed enums, and legs and trip are missing most of what v1.1 added. It would fail `itinerarySchema` in about eight places. Making criterion 11 testable means writing a prose fixture from its `description`, not repairing this file.
 
 `fixtures/trip-kilimanjaro.txt` is the third, and it is the one that breaks the model rather than exercising it. Fourteen days, an eight-day portered trek, five climate zones, a summit day spanning -20C to warm and humid, and a safari on the end. Read the findings in `RUN-NOTES.md` before planning work against it.
 
