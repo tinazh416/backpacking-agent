@@ -9,15 +9,15 @@ The pipeline runs end to end on `fixtures/trip-learn-french-and-ski.txt`:
 
 ## Stage status
 
-L1 and L4 are real. L2 and L3 are still stubbed, and nothing yet touches the
-network.
+L1, L3 and L4 are real. Only L2 is still stubbed, so nothing yet touches the
+network and every research finding is hardcoded.
 
 | Stage | State | What the stub does |
 |---|---|---|
 | L1 | **real** | One constrained call plus elicitation. Two tools, no web, no wardrobe. |
 | L2.0 | stub | Hardcoded conditions findings per leg, all `climatology`. Fan-out shape is real: both branches concurrent, all six legs at once. |
 | L2.1 | stub | Hardcoded logistics findings per leg. |
-| L3 | stub | Hardcoded activity-type to capability-slot map. **The netting is real** and the tool rejects output that violates it. |
+| L3 | **real** | One call, strict schema, no wardrobe tool in the lane. 747 entries over 42 days. |
 | L4 | **real** | Pure functions. Laundry run, quantities, join, dispositions, weights. No model, no network. |
 | L5 | stub | Renders the plan and stops. No conversation, no questions asked. |
 | L6 | not built | Specified in spec section 8a. Needs a working L5 first. |
@@ -150,6 +150,54 @@ whether two Annecy weeks are one leg or two and whether transfer days stand
 alone. Day count, contiguity and coverage are stable; only granularity moves.
 The prompt now says a change of role or daily load starts a new leg. BUILD.md's
 "6 legs" acceptance line should probably become a range.
+
+## L3, and what the whole pipeline produces
+
+3 tool calls, $2.29, **747 entries over 42 days, zero rejected attempts**. 39
+distinct slots; 601 required, 117 recommended, 29 optional.
+
+Wardrobe-agnostic is structural rather than instructional. The lane holds no
+wardrobe tool, so there is nothing to read. `capability_needed` is the
+`EquipmentSlot` enum, so a product name cannot be expressed. There is no
+quantity field anywhere in the payload, so a count cannot be stated by accident.
+If the prompt were ignored entirely, all three still hold.
+
+Ski hardware generates **zero gaps** across the UCPA legs, and no supplied slot
+appears in the profile on its own leg.
+
+### The number that mattered, and the defect it exposed
+
+Carried weight came back **10,660 g against a 12,000 g ceiling** — "within
+capacity by 1,340 g". That was wrong, and flatteringly so.
+
+Carried counted only items already owned. The gap list asks for **117 more
+units** across 17 gaps: 36 pairs of underwear, 19 socks, 12 baselayer tops. Add
+them and the plan is **22,490 g against 12,000 g — 10.5 kg over**.
+
+So a plan needing nearly twice the bag reported spare room. That is acceptance
+criterion 10 failing in the direction nobody notices: not a list silently
+trimmed, a ceiling silently under-measured.
+
+Fixed. `WeightReport` now carries `carried_grams`, `projected_grams` and
+`unweighed_gap_items`, and the capacity check runs against the projected total.
+Gap items with no comparable owned item are counted and reported rather than
+estimated — 15 of them here — because an invented weight would make the check
+look more precise than it is.
+
+While fixing it, `shortfall` and `required` moved onto the `Gap` record. They
+were being parsed back out of the reasoning prose with a regex, which is the
+kind of thing that works until someone rewords a sentence.
+
+### Why the quantities are enormous, and why that is right
+
+43 underwear, 25 socks, 21 everyday tops. These are not bugs. The dry run is
+**42 days across all six legs**, because no laundry has been confirmed anywhere:
+L1 may only write `possible`, `possible` sizes as `none`, and L2.1 is still a
+stub that correctly declines to invent a confirmation.
+
+The plan is telling the truth about what the evidence supports. It is also,
+correctly, the loudest possible argument for answering the deferred laundry
+question. Confirming the two Annecy weeks alone cuts the run from 42 days to 20.
 
 ## Two things the spec got wrong
 

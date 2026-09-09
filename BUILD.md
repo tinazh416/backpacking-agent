@@ -134,7 +134,8 @@ Prefer the smaller version. A plain JSON file beats a store abstraction. One ret
 ## Done when
 
 - The pipeline runs end to end on the France fixture, stubs included
-- L1 produces 6 legs and 42 days, `activity_type` a list on every day
+- L1 produces **5-7 legs** and **exactly 42 days**, `activity_type` a list on every day
+- Legs are contiguous, their durations sum to 42, and every day belongs to one
 - L2.0 and L2.1 ran concurrently across legs, not one at a time
 - An L2 call's search sequence wasn't predictable in advance
 - Each L2 call wrote structured findings to disk rather than returning prose

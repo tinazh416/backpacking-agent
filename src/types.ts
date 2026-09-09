@@ -464,6 +464,10 @@ export interface Gap {
   reasoning: string;
   /** Which leg a buy_en_route item should be bought on. Not all en-route legs are equal. */
   sourcing_window?: string;
+  /** How many units short. Carried on the record, not parsed back out of the prose. */
+  shortfall: number;
+  /** How many the requirement asked for. */
+  required: number;
 }
 
 export interface Decision {
@@ -493,8 +497,17 @@ export interface Itinerary {
 }
 
 export interface WeightReport {
-  /** Everything in the bag, summed. */
+  /** What is owned and assigned. What would go in the bag if they left today. */
   carried_grams: number;
+  /**
+   * Carried plus everything the gap list says to acquire. This is the number
+   * the capacity check runs against, because a plan is only within capacity if
+   * the finished plan is. Reporting carried alone told the France fixture it had
+   * 1.3kg to spare on a plan that needed 22kg.
+   */
+  projected_grams: number;
+  /** Gap items with no comparable owned item to price by weight. */
+  unweighed_gap_items: number;
   /** Highest single-day carry, and the day it falls on. A distinct number from carried weight. */
   peak_daily_carry_grams: number;
   peak_daily_carry_day: string;

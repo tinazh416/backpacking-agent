@@ -358,6 +358,17 @@ Slots name a **function**, never a product and never a count — `insulating_mid
 
 Derived from the six trips plus the Mount Baker fixture. A trip needing a slot that is not there is a finding to record, on the same terms as every other vocabulary in this section.
 
+**Leg granularity is a judgment call, and only the invariants are asserted.** Where one base is used for two purposes — a course week and a Christmas week in the same flat — splitting it or not is a defensible call either way, and repeated L1 runs on the same fixture return 5, 6 or 7 legs for the France trip. Nothing downstream breaks: `activity_type` is per day, so the information survives either choice, and quantities are sized from days rather than from legs.
+
+What is **not** negotiable, and is checked in `write_itinerary` rather than hoped for:
+
+- the day count equals `duration_days` exactly
+- leg durations sum to the same number
+- legs are contiguous, with no gap and no overlap
+- every day belongs to a declared leg, and its date matches its position in that leg
+
+Assert those. Do not assert a leg count.
+
 **Implementation contract.** `src/types.ts` is authoritative for field names and shapes; this section is the conceptual model. When they disagree, one of them is a bug.
 
 ## 10. Constraints and rules

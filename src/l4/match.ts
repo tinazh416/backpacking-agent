@@ -236,7 +236,14 @@ export function disposition(
     reasoning = `Hard to replace locally and needed across ${d.legs.length} leg(s), so source it before leaving. Short ${shortfall} of ${needed}.`;
   }
 
-  const gap: Gap = { trip_id: tripId, capability_needed: d.slot, recommendation, reasoning };
+  const gap: Gap = {
+    trip_id: tripId,
+    capability_needed: d.slot,
+    recommendation,
+    reasoning,
+    shortfall,
+    required: needed,
+  };
 
   if (recommendation === 'buy_en_route' || recommendation === 'rent') {
     // Earliest leg at or before the first day it is needed. Not all en-route

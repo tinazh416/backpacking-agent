@@ -71,7 +71,7 @@ export async function runL4(
 
   const wardrobe = loadWardrobe();
   const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs);
-  const weight = weightReport(join.carried, legs, days, trip.bag_capacity_grams);
+  const weight = weightReport(join.carried, legs, days, trip.bag_capacity_grams, join.gaps, wardrobe);
 
   const output: L4Output = {
     matches: join.matches,

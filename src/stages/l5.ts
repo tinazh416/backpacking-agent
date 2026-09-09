@@ -121,13 +121,20 @@ export async function runL5(
   // --- weight ----------------------------------------------------------------
   out.push(heading('Weight'));
   const w = match.weight;
-  out.push(`  carried            ${w.carried_grams} g`);
-  out.push(`  peak daily carry   ${w.peak_daily_carry_grams} g  on ${w.peak_daily_carry_day}`);
-  out.push(`  capacity           ${w.capacity_grams} g`);
+  out.push(`  owned and assigned   ${w.carried_grams} g`);
+  out.push(`  plus the gap list    ${w.projected_grams - w.carried_grams} g`);
+  out.push(`  projected packed     ${w.projected_grams} g`);
+  out.push(`  peak daily carry     ${w.peak_daily_carry_grams} g  on ${w.peak_daily_carry_day}`);
+  out.push(`  capacity             ${w.capacity_grams} g`);
+  if (w.unweighed_gap_items > 0) {
+    out.push(
+      `  ${w.unweighed_gap_items} gap item(s) have no comparable owned item, so their weight is not in this total.`,
+    );
+  }
   out.push(
     w.over_capacity_grams > 0
-      ? `  OVER CAPACITY by ${w.over_capacity_grams} g. Stated, not silently trimmed.`
-      : `  within capacity by ${w.capacity_grams - w.carried_grams} g`,
+      ? `  OVER CAPACITY by ${w.over_capacity_grams} g once the gap list is bought. Stated, not silently trimmed.`
+      : `  within capacity by ${w.capacity_grams - w.projected_grams} g`,
   );
 
   // --- outstanding -----------------------------------------------------------

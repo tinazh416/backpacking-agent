@@ -178,6 +178,8 @@ export const gapSchema = z.object({
   recommendation: z.enum(RECOMMENDATIONS),
   reasoning: z.string().min(1),
   sourcing_window: z.string().optional(),
+  shortfall: z.number().int().positive(),
+  required: z.number().int().positive(),
 });
 
 export const itemSchema = z.object({
