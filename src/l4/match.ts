@@ -10,6 +10,7 @@
  */
 
 import type {
+  Decision,
   EquipmentSlot,
   Gap,
   Item,
@@ -22,6 +23,7 @@ import type {
 } from '../types.js';
 import { SLOT_DEFS } from '../types.js';
 import { SLOT_SIZING, quantityFor } from './sizing.js';
+import { assignmentOverrideFor, dispositionOverrideFor } from './decisions.js';
 import { slotDryRun } from './laundry.js';
 import type { DryRun, LaundryDay } from './laundry.js';
 
@@ -155,6 +157,7 @@ export function joinWardrobe(
   requirements: Requirement[],
   wardrobe: Item[],
   legs: Leg[],
+  decisions: Decision[] = [],
 ): JoinResult {
   const matches: MatchEntry[] = [];
   const gaps: Gap[] = [];
@@ -176,10 +179,20 @@ export function joinWardrobe(
     const needed = qtyBySlot.get(d.slot) ?? 0;
     if (needed === 0) continue;
 
-    const candidates = wardrobe
-      .map((item) => ({ item, s: score(item, d.slot) }))
-      .filter((c) => c.s >= MATCH_THRESHOLD)
-      .sort((a, b) => b.s - a.s);
+    // The traveller's own call on which of their things answers this, or that
+    // none of them does. Outranks the scoring, which is a heuristic over a
+    // hand-written `satisfies` list and knows less than they do.
+    const assignment = assignmentOverrideFor(decisions, d.slot);
+
+    const candidates =
+      assignment === undefined
+        ? wardrobe
+            .map((item) => ({ item, s: score(item, d.slot) }))
+            .filter((c) => c.s >= MATCH_THRESHOLD)
+            .sort((a, b) => b.s - a.s)
+        : assignment.item_id === null
+          ? []
+          : wardrobe.filter((i) => i.item_id === assignment.item_id).map((item) => ({ item, s: 1 }));
 
     let outstanding = needed;
     const assigned: { item: Item; quantity: number }[] = [];
@@ -205,7 +218,7 @@ export function joinWardrobe(
     if (outstanding > 0) {
       const owned = assigned[0]?.item;
       gaps.push(
-        disposition(tripId, d, outstanding, owned, legs, needed),
+        disposition(tripId, d, outstanding, owned, legs, needed, decisions, assignment?.item_id === null),
       );
       // A-tier escalates before any reduction. Recorded here; L5 raises it.
       if (owned?.criticality === 'A' || d.necessity === 'required') {
@@ -231,7 +244,36 @@ export function disposition(
   owned: Item | undefined,
   legs: Leg[],
   needed: number,
+  decisions: Decision[] = [],
+  deliberatelyUnfilled = false,
 ): Gap {
+  // The traveller decided what to do about this. It outranks every rule below,
+  // including no-substitute sourcing: that rule encodes what is usually true of
+  // buying abroad, and a person talking about their own kit may know better.
+  const override = dispositionOverrideFor(decisions, d.slot);
+  if (override) {
+    return {
+      trip_id: tripId,
+      capability_needed: d.slot,
+      recommendation: override.recommendation,
+      reasoning: `Decided by the traveller (${override.decision_id}), overriding the sourcing rules: ${override.reasoning}`,
+      ...(override.sourcing_window ? { sourcing_window: override.sourcing_window } : {}),
+      shortfall,
+      required: needed,
+    };
+  }
+
+  if (deliberatelyUnfilled) {
+    return {
+      trip_id: tripId,
+      capability_needed: d.slot,
+      recommendation: 'accept_risk',
+      reasoning: `The traveller decided this slot stays unfilled. Carried as an accepted risk rather than a gap to source, and not cut silently.`,
+      shortfall,
+      required: needed,
+    };
+  }
+
   const slotDef = SLOT_DEFS[d.slot];
   const sizing = SLOT_SIZING[d.slot];
   const replaceable: LocalAvailability = owned?.replaceable_locally ?? sizing.typically_replaceable;

@@ -15,7 +15,7 @@ import {
   longestLaundryFreeRun,
   resolveLaundryFor,
 } from '../src/l4/laundry.js';
-import type { Day, Leg, ResearchFinding } from '../src/types.js';
+import type { Day, Decision, Leg, ResearchFinding } from '../src/types.js';
 
 // --- helpers ---------------------------------------------------------------
 
@@ -312,7 +312,12 @@ describe('a decision replaying into the arithmetic', () => {
     choice: `confirmed ${value}`,
     reasoning: 'traveller phoned the accommodation',
     decided_at: '2026-09-09T00:00:00Z',
-    resolves: { field: 'laundry_access' as const, leg_id, value: value as never },
+    resolves: {
+      target: 'leg_field' as const,
+      field: 'laundry_access' as const,
+      leg_id,
+      value: value as never,
+    },
   });
 
   it('beats research, whatever the research as_of', () => {
@@ -346,6 +351,38 @@ describe('a decision replaying into the arithmetic', () => {
     );
     expect(r.value).toBe('occasional');
     expect(r.conflictsWith).toEqual(['frequent']);
+  });
+
+  it('still reads a decision written before target existed', () => {
+    // Decisions are human-authored and survive everything. A schema change that
+    // silently drops one is the data loss the write-once rules exist to prevent.
+    const legacy = {
+      decision_id: 'legacy',
+      subject: 'laundry',
+      choice: 'confirmed frequent',
+      reasoning: 'recorded before the union existed',
+      decided_at: '2026-09-09T00:00:00Z',
+      resolves: { field: 'laundry_access', leg_id: 'a', value: 'frequent' },
+    } as unknown as Decision;
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [], [legacy]);
+    expect(r.value).toBe('frequent');
+    expect(r.source).toBe('decision');
+  });
+
+  it('ignores a decision aimed at a different target', () => {
+    const other = {
+      decision_id: 'rent-it',
+      subject: 'shell',
+      choice: 'rent',
+      reasoning: 'used once',
+      decided_at: '2026-09-09T00:00:00Z',
+      resolves: {
+        target: 'gap_disposition' as const,
+        capability_needed: 'waterproof_shell' as const,
+        recommendation: 'rent' as const,
+      },
+    };
+    expect(resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [], [other]).value).toBe('none');
   });
 
   it('is inert when the decision carries no resolves block', () => {

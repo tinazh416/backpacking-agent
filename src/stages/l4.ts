@@ -100,7 +100,7 @@ export async function runL4(
   const requirements = requirementsFrom(tripId, demand, run, laundryDays);
 
   const wardrobe = loadWardrobe();
-  const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs);
+  const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs, decisions);
   const weight = weightReport(join.carried, legs, days, trip.bag_capacity_grams, join.gaps, wardrobe);
 
   const output: L4Output = {

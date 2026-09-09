@@ -357,6 +357,68 @@ it precedence over the `possible` still sitting in research, the binding run
 collapsed from fourteen days to eight, and underwear went from 15 to 9. A
 confirmation from the traveller reached the arithmetic for the first time.
 
+## Decisions with three targets
+
+`resolves` is a discriminated union on `target`, because there are three kinds
+of thing L4 works out and a traveller can overrule.
+
+| `target` | Settles | Overrides | Reaches |
+|---|---|---|---|
+| `leg_field` | a fact about a leg (`laundry_access`) | research on the same field | quantities: L4, L5 |
+| `gap_disposition` | what to do about a short capability | the sourcing rules, **including no-substitute** | sourcing: L4, L5 |
+| `slot_assignment` | which owned item answers a slot, or `null` for unfilled | the match scoring | sourcing: L4, L5 |
+
+Letting a decision beat `replaceable_locally: "no"` is deliberate. That rule
+sends things to `buy_before` unconditionally because buying abroad usually is
+not possible; a person talking about their own kit may know better, and the
+override records who decided and why. `item_id: null` yields `accept_risk` with
+the decision named — "it stays unfilled" is a disposition, not a missing answer.
+
+All narrowing lives in `src/l4/decisions.ts`, which also reads the pre-union
+shape. The decision already on disk carried `{field, leg_id, value}` with no
+`target`, and dropping a human-authored record to a schema change is the data
+loss the write-once rules exist to prevent.
+
+**93 tests**, run before spending anything: per target, the precedence path, and
+a decision surviving `applyInvalidation` dropping every regenerable key and
+still driving the answer on the recompute.
+
+### Verified live: rent rather than buy
+
+`ski_helmet` was `buy_before` — needed on three legs, so rent-before-buy could
+not fire on its own. One volunteered sentence about hiring one at the centre:
+
+| | before | after |
+|---|---|---|
+| `ski_helmet` | `buy_before` | **`rent` @ leg-2-val-thorens** |
+| dispositions | 4 buy_before, 0 rent | **3 buy_before, 1 rent** |
+| profile | 599 entries | **599, untouched** |
+| decisions actionable | 1 of 5 | **2 of 8** (one legacy, one `gap_disposition`) |
+
+L6 classified it `sourcing` and re-ran L4 and L5 only, $0.22. The gap came back
+from the recompute still saying `rent`, with the reasoning naming the decision —
+which is the whole test: a decision that survived the store but not the rerun
+would be no better than prose.
+
+The legacy `leg_field` decision was read correctly alongside the new one, so the
+union did not cost anything already recorded.
+
+### Two things that run surfaced
+
+**L5 acted on something it was not asked about.** Both questions that turn were
+about laundry and presentable clothing; the helmet sentence answered neither,
+and L5 recorded it anyway as a `gap_disposition` while correctly refusing to
+treat it as an answer to either question. That is the right instinct, but it
+happened by luck of the answer text rather than by design: **L5 has no channel
+for the traveller to say something unprompted.** A real conversation opens with
+the person volunteering something, and the stage can currently only ask.
+
+**`sourcing_window` is a single leg, and rentals are per-centre.** L5 caught this
+itself: booking a helmet at Val Thorens covers leg 2 only, and Tignes and the
+New Year centre each need the same arrangement or the helmet has to travel. The
+field cannot express "arrange this on each of these three legs", so the caveat
+lives in prose where nothing downstream can act on it.
+
 ## The Kilimanjaro fixture
 
 `fixtures/trip-kilimanjaro.txt`. Added as a third acceptance fixture. Nothing

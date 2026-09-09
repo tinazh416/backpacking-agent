@@ -239,6 +239,16 @@ These are constraints on the decision, not a substitute for it. They restate §9
 
 - `META`, `LEG#*`, `LEG#*#DAY#*` are write-once. A change that alters the itinerary itself is a new trip, not a re-plan — say so rather than mutating them.
 - `DECISION#*` survives invalidation and replays into L4. A user who chose `rent` for a shell keeps that choice through any number of re-plans until they change it.
+
+  **Replaying requires a machine-readable half.** Prose records what was decided for a person; `resolves` is what L4 can act on, and a decision without it is inert — the traveller watches it be acknowledged and the numbers stay as they were. `resolves` is a discriminated union over what the decision points at:
+
+  | `target` | Settles | Overrides | Reaches |
+  |---|---|---|---|
+  | `leg_field` | a fact about a leg (`laundry_access` so far) | research on the same field | quantities: L4, L5 |
+  | `gap_disposition` | what to do about a short capability | the sourcing rules, **including no-substitute** | sourcing: L4, L5 |
+  | `slot_assignment` | which owned item answers a slot, or that it stays unfilled | the match scoring | sourcing: L4, L5 |
+
+  All three outrank what L4 would otherwise conclude. That is the point of a decision: the traveller phoned the accommodation, or has decided to rent, or knows which of their own jackets they mean, and none of it is something the arithmetic can second-guess. `item_id: null` on a `slot_assignment` is a real answer — the slot stays deliberately unfilled, and the gap becomes `accept_risk` rather than something to source.
 - `QUESTION#*` survives. A question already declined is not re-asked.
 - `LEG#*#RESEARCH#*` is append-only, keyed by `as_of`. Re-running research adds a record; it never overwrites one. The prior finding stays readable.
 - `PROFILE`, `MATCH`, `REQUIREMENT#*` are regenerable and may be overwritten freely.

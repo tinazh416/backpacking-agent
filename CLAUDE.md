@@ -38,7 +38,9 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **A re-plan cannot re-run research.** Appending findings under a new `as_of` is a refresh — `npm run resume` — not something a correction does silently. L6's replannable stages are L3, L4 and L5 only.
 
-**A decision only reaches the arithmetic if it carries `resolves`.** Prose is for the person. `{field, leg_id, value}` is what L4 can read, and a decision outranks research on the same field: someone who phoned the accommodation beats an inference from a booking page.
+**A decision only reaches the arithmetic if it carries `resolves`.** Prose is for the person; `resolves` is what L4 can read. A decision without it is inert — the traveller watches it be acknowledged and nothing changes.
+
+`resolves` is a discriminated union on `target`: `leg_field` (a fact about a leg, `laundry_access` so far), `gap_disposition` (what to do about a short capability), `slot_assignment` (which owned item answers a slot, or `item_id: null` for deliberately unfilled). **All three outrank the rule L4 would otherwise apply**, including no-substitute sourcing — that rule encodes what is usually true of buying abroad, and a person talking about their own kit may know better. Read them through `src/l4/decisions.ts`; no caller should narrow the union itself.
 
 **Never trust a call's final message about what it wrote.** Re-read the store and check.
 

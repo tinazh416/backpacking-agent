@@ -83,9 +83,21 @@ export function effectsForTopic(topic: string): FindingEffect[] {
   return best ? best.effects : [...FINDING_EFFECTS];
 }
 
-/** A decision's resolves block, in the same terms. */
-export function effectsForDecisionField(field: string): FindingEffect[] {
-  return field === 'laundry_access' ? ['quantities'] : [...FINDING_EFFECTS];
+/**
+ * A decision's resolves block, in the same terms. A decision reaches exactly as
+ * far as the thing it settles: a leg fact changes how many, a disposition or an
+ * assignment changes only what L4 concludes about sourcing and the join.
+ */
+export function effectsForDecisionTarget(target: string): FindingEffect[] {
+  switch (target) {
+    case 'leg_field':
+      return ['quantities'];
+    case 'gap_disposition':
+    case 'slot_assignment':
+      return ['sourcing'];
+    default:
+      return [...FINDING_EFFECTS];
+  }
 }
 
 export function stagesForEffects(effects: FindingEffect[]): ReplanStage[] {

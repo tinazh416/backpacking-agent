@@ -53,10 +53,23 @@ can actually read. A confirmed washing machine recorded as prose alone changes
 nothing at all — the traveller sees it acknowledged and the numbers stay wrong,
 which is worse than not recording it.
 
-The only field so far is `laundry_access`, with the leg it applies to. Set it
-when they have genuinely confirmed something, not when they think it likely: a
-decision outranks research, so a wrong one is harder to undo than a wrong
-finding.
+There are three kinds, by what the decision points at:
+
+- **`leg_field`** — a fact about a leg. `laundry_access` is the only field so
+  far, with the `leg_id` it applies to. Use it when they have confirmed
+  something about a place.
+- **`gap_disposition`** — what to do about a capability that is short. The
+  `capability_needed` slot plus one of the five recommendations, and a
+  `sourcing_window` if the leg is part of the decision. Use it when they say
+  they would rather rent, or buy at home, or go without.
+- **`slot_assignment`** — which of their own items answers a slot. The slot plus
+  an `item_id`, or `item_id: null` when they have decided it stays unfilled.
+
+All three outrank what the arithmetic worked out, including the rule that says
+something not replaceable abroad must be bought before leaving. That is
+deliberate — the rule is a generalisation and they are talking about their own
+kit — so set these only when they have actually decided, not when they are
+thinking aloud. A wrong decision is harder to undo than a wrong finding.
 
 ## Do not
 

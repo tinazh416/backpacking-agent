@@ -11,6 +11,7 @@
  */
 
 import type { Day, Decision, LaundryAccess, Leg, ResearchFinding } from '../types.js';
+import { laundryDecisionsFor } from './decisions.js';
 
 export interface LaundryDay {
   date: string;
@@ -66,11 +67,9 @@ export function resolveLaundryFor(
   // an inference from a booking page, whatever its as_of. Without this a
   // decision is inert -- L5 recorded a confirmed washer/dryer at Chamonix and
   // the arithmetic never saw it, which makes "decisions replay into L4" untrue.
-  const decided = decisions.filter(
-    (d) => d.resolves?.field === 'laundry_access' && d.resolves.leg_id === leg.leg_id,
-  );
+  const decided = laundryDecisionsFor(decisions, leg.leg_id);
   if (decided.length > 0) {
-    const values = [...new Set(decided.map((d) => d.resolves!.value))];
+    const values = [...new Set(decided)];
     values.sort((a, b) => CONSERVATISM.indexOf(a) - CONSERVATISM.indexOf(b));
     return { value: values[0]!, conflictsWith: values.slice(1), source: 'decision' };
   }

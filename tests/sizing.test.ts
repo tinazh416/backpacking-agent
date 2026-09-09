@@ -257,3 +257,125 @@ describe('joinWardrobe', () => {
     expect(join.gaps).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Decisions, by target. Each one outranks the rule L4 would otherwise apply.
+// ---------------------------------------------------------------------------
+
+import { assignmentOverrideFor, dispositionOverrideFor } from '../src/l4/decisions.js';
+import type { Decision } from '../src/types.js';
+
+function decision(resolves: Decision['resolves'], id = 'd1'): Decision {
+  return {
+    decision_id: id,
+    subject: 's',
+    choice: 'c',
+    reasoning: 'the traveller said so',
+    decided_at: '2026-09-09T00:00:00Z',
+    resolves,
+  };
+}
+
+describe('gap_disposition decisions', () => {
+  const legs = [leg('a', '2026-11-22', 6), leg('b', '2026-11-28', 7)];
+
+  const rentTheShell = decision({
+    target: 'gap_disposition',
+    capability_needed: 'waterproof_shell',
+    recommendation: 'rent',
+    sourcing_window: 'b',
+  });
+
+  it('is found for the slot it names and no other', () => {
+    expect(dispositionOverrideFor([rentTheShell], 'waterproof_shell')?.recommendation).toBe('rent');
+    expect(dispositionOverrideFor([rentTheShell], 'insulating_midlayer')).toBeUndefined();
+  });
+
+  it('OVERRIDES the rules, including no-substitute sourcing', () => {
+    // prescription_medication is replaceable_locally "no", which the rules send
+    // to buy_before unconditionally. A traveller who says otherwise about their
+    // own kit knows something the table does not.
+    const d = demand({ slot: 'prescription_medication', legs: ['a'] });
+    const withRule = disposition('t', d, 1, undefined, legs, 1);
+    expect(withRule.recommendation).toBe('buy_before');
+
+    const overridden = disposition('t', d, 1, undefined, legs, 1, [
+      decision({
+        target: 'gap_disposition',
+        capability_needed: 'prescription_medication',
+        recommendation: 'accept_risk',
+      }),
+    ]);
+    expect(overridden.recommendation).toBe('accept_risk');
+    expect(overridden.reasoning).toContain('Decided by the traveller');
+  });
+
+  it('carries the sourcing window the traveller chose', () => {
+    const g = disposition('t', demand({ slot: 'waterproof_shell', legs: ['a', 'b'] }), 1, undefined, legs, 1, [
+      rentTheShell,
+    ]);
+    expect(g.recommendation).toBe('rent');
+    expect(g.sourcing_window).toBe('b');
+  });
+
+  it('keeps the shortfall arithmetic even when the disposition is overridden', () => {
+    const g = disposition('t', demand({ slot: 'waterproof_shell' }), 3, undefined, legs, 7, [rentTheShell]);
+    expect(g.shortfall).toBe(3);
+    expect(g.required).toBe(7);
+  });
+
+  it('takes the later decision when the traveller changes their mind', () => {
+    const later = decision(
+      { target: 'gap_disposition', capability_needed: 'waterproof_shell', recommendation: 'buy_before' },
+      'd2',
+    );
+    expect(dispositionOverrideFor([rentTheShell, later], 'waterproof_shell')?.recommendation).toBe(
+      'buy_before',
+    );
+  });
+});
+
+describe('slot_assignment decisions', () => {
+  const legs = [leg('a', '2026-11-22', 6)];
+  const item = (over: Partial<Item>): Item => ({
+    item_id: 'i', name: 'I', category: 'tops', weight_grams: 100, criticality: 'B',
+    quantity_owned: 1, replaceable_locally: 'easy', rentable_locally: 'no', satisfies: [], ...over,
+  });
+
+  const puffy = item({ item_id: 'puffy', quantity_owned: 1, satisfies: ['insulating_midlayer'] });
+  const fleece = item({ item_id: 'fleece', quantity_owned: 1, satisfies: ['insulating_midlayer'] });
+
+  it('forces the item the traveller named over the better-scoring one', () => {
+    const d = [demand({ slot: 'insulating_midlayer', daysInRun: 1, legs: ['a'] })];
+    const reqs = requirementsFrom('t', d, run);
+    const join = joinWardrobe('t', d, reqs, [puffy, fleece], legs, [
+      decision({ target: 'slot_assignment', capability_needed: 'insulating_midlayer', item_id: 'fleece' }),
+    ]);
+    expect(join.matches.map((m) => m.item_id)).toEqual(['fleece']);
+  });
+
+  it('leaves the slot unfilled when the traveller says none of them', () => {
+    const d = [demand({ slot: 'insulating_midlayer', daysInRun: 1, legs: ['a'] })];
+    const reqs = requirementsFrom('t', d, run);
+    const join = joinWardrobe('t', d, reqs, [puffy, fleece], legs, [
+      decision({ target: 'slot_assignment', capability_needed: 'insulating_midlayer', item_id: null }),
+    ]);
+    expect(join.matches).toEqual([]);
+    expect(join.gaps[0].recommendation).toBe('accept_risk');
+    expect(join.gaps[0].reasoning).toContain('stays unfilled');
+  });
+
+  it('matches normally for slots no decision names', () => {
+    const d = [demand({ slot: 'insulating_midlayer', daysInRun: 1, legs: ['a'] })];
+    const join = joinWardrobe('t', d, requirementsFrom('t', d, run), [puffy, fleece], legs, [
+      decision({ target: 'slot_assignment', capability_needed: 'waterproof_shell', item_id: null }),
+    ]);
+    expect(join.matches.length).toBe(1);
+  });
+
+  it('is found only for its own slot', () => {
+    const dec = decision({ target: 'slot_assignment', capability_needed: 'daypack', item_id: null });
+    expect(assignmentOverrideFor([dec], 'daypack')?.item_id).toBeNull();
+    expect(assignmentOverrideFor([dec], 'main_bag')).toBeUndefined();
+  });
+});

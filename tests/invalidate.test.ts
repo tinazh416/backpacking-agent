@@ -17,6 +17,7 @@ import {
   stagesForTopics,
   withDownstream,
 } from '../src/l6/invalidate.js';
+import { dispositionOverrideFor } from '../src/l4/decisions.js';
 import {
   dayKey,
   decisionKey,
@@ -211,6 +212,52 @@ describe('planInvalidation', () => {
   it('does not list a regenerable key that is not in the store', () => {
     const store = new TripStore('empty', 'state-test-never-written');
     expect(planInvalidation(store, ['L4'], [matchKey('empty')]).toDrop).toEqual([]);
+  });
+});
+
+describe('a decision surviving a re-plan', () => {
+  it('is still there, and still drives the answer, after everything regenerable is dropped', () => {
+    // The precedence path end to end: a rent-rather-than-buy decision is
+    // human-authored, so a re-plan cannot drop it, and L4 reads it again on the
+    // recompute. A decision that survived the store but not the rerun would be
+    // no better than prose.
+    const store = seeded();
+    const key = decisionKey(T, 'rent-shell');
+    store.put(
+      key,
+      {
+        decision_id: 'rent-shell',
+        subject: 'waterproof shell',
+        choice: 'rent it at the resort',
+        reasoning: 'needed on one leg, used once',
+        decided_at: '2026-09-09T00:00:00Z',
+        resolves: {
+          target: 'gap_disposition',
+          capability_needed: 'waterproof_shell',
+          recommendation: 'rent',
+        },
+      },
+      'L5',
+    );
+
+    const plan = planInvalidation(store, [], [], ['logistics:laundry', 'logistics:inclusions']);
+    applyInvalidation(store, plan);
+
+    // Everything regenerable is gone.
+    expect(store.has(profileKey(T))).toBe(false);
+    expect(store.has(matchKey(T))).toBe(false);
+    // The decision is not, and still says what it said.
+    const survived = store.get<{ resolves?: { recommendation?: string } }>(key);
+    expect(survived?.resolves?.recommendation).toBe('rent');
+    expect(dispositionOverrideFor([survived as never], 'waterproof_shell')?.recommendation).toBe('rent');
+  });
+
+  it('refuses to drop a decision even when asked directly', () => {
+    const store = seeded();
+    const plan = planInvalidation(store, [], [decisionKey(T, 'rent-shell')], ['logistics:laundry']);
+    applyInvalidation(store, plan);
+    expect(store.has(decisionKey(T, 'rent-shell'))).toBe(true);
+    expect(plan.refused[0].reason).toContain('not re-litigated');
   });
 });
 

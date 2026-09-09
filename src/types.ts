@@ -478,17 +478,52 @@ export interface Decision {
   decided_at: string;
   /**
    * The machine-readable half. Free text records what was decided for a person
-   * to read; this is what L4 can act on, in the same shape research uses.
+   * to read; this is what L4 can act on.
    *
-   * Without it a decision is inert: the traveller confirmed a washer/dryer at
-   * Chamonix, L5 recorded it faithfully, and the arithmetic never saw it --
-   * which makes "decisions replay into L4" untrue.
+   * Without it a decision is inert: the traveller confirmed a washer/dryer, L5
+   * recorded it faithfully, and the arithmetic never saw it -- which makes
+   * "decisions replay into L4" untrue.
    *
-   * A decision outranks research on the same field. A person who has phoned the
-   * accommodation beats an inference from a booking page.
+   * Every target outranks the rule L4 would otherwise apply. A person who
+   * phoned the accommodation beats an inference from a booking page, and a
+   * person who has decided to rent beats a disposition table.
    */
-  resolves?: { field: 'laundry_access'; leg_id: string; value: LaundryAccess };
+  resolves?: DecisionResolution;
 }
+
+/**
+ * What a decision settles, by what it points at.
+ *
+ * Three targets because there are three kinds of thing L4 works out and a
+ * traveller can overrule: a fact about a leg, what to do about a gap, and which
+ * of their own things answers a requirement.
+ */
+export type DecisionResolution =
+  | {
+      target: 'leg_field';
+      /** The only leg field so far. Sizing depends on it, so it has to be readable. */
+      field: 'laundry_access';
+      leg_id: string;
+      value: LaundryAccess;
+    }
+  | {
+      /** Overrides the disposition L4 computed for a capability that is short. */
+      target: 'gap_disposition';
+      capability_needed: EquipmentSlot;
+      recommendation: Recommendation;
+      /** Which leg to source it on, where that is part of the decision. */
+      sourcing_window?: string;
+    }
+  | {
+      /**
+       * Which owned item answers a slot. `item_id: null` means the traveller
+       * has decided the slot stays unfilled -- a real answer, and one the
+       * matcher would never reach on its own.
+       */
+      target: 'slot_assignment';
+      capability_needed: EquipmentSlot;
+      item_id: string | null;
+    };
 
 export interface Question {
   question_id: string;
