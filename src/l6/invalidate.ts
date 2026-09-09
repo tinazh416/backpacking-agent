@@ -94,6 +94,9 @@ export function effectsForDecisionTarget(target: string): FindingEffect[] {
       return ['quantities'];
     case 'gap_disposition':
     case 'slot_assignment':
+    // Acquiring something changes what you own, never what the day demands, so
+    // it stops at the arithmetic and never reaches the profile.
+    case 'inventory_update':
       return ['sourcing'];
     default:
       return [...FINDING_EFFECTS];

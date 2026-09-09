@@ -40,7 +40,11 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **A decision only reaches the arithmetic if it carries `resolves`.** Prose is for the person; `resolves` is what L4 can read. A decision without it is inert — the traveller watches it be acknowledged and nothing changes.
 
-`resolves` is a discriminated union on `target`: `leg_field` (a fact about a leg, `laundry_access` so far), `gap_disposition` (what to do about a short capability), `slot_assignment` (which owned item answers a slot, or `item_id: null` for deliberately unfilled). **All three outrank the rule L4 would otherwise apply**, including no-substitute sourcing — that rule encodes what is usually true of buying abroad, and a person talking about their own kit may know better. Read them through `src/l4/decisions.ts`; no caller should narrow the union itself.
+`resolves` is a discriminated union on `target`: `leg_field` (a fact about a leg, `laundry_access` so far), `gap_disposition` (what to do about a short capability), `slot_assignment` (which owned item answers a slot, or `item_id: null` for deliberately unfilled), `inventory_update` (what they own changed). **All four outrank what L4 would otherwise conclude** — including no-substitute sourcing, and including `specs/wardrobe.json` itself. The file is a baseline someone maintains by hand; the decision is the correction. Read them through `src/l4/decisions.ts` and `src/l4/inventory.ts`; no caller should narrow the union itself.
+
+**An acquired item must be usable or refused.** `inventory_update` with `acquired` and an unknown `item_id` needs `attributes` including `satisfies`: no weight means it vanishes from the capacity check, no slots mean it answers no requirement. The handler refuses it and names what is missing rather than storing a stub L4 will skip.
+
+**A volunteered statement that maps to no target becomes an open question.** L5 checks every reply for anything beyond the answer, classifies it, and records what does not fit as `QUESTION#*` with `status: "open"`. Dropping it after classifying it is the same loss as never looking, with a step in front that resembles diligence.
 
 **Never trust a call's final message about what it wrote.** Re-read the store and check.
 

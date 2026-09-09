@@ -153,6 +153,13 @@ export function renderPlan(
       : `  within capacity by ${w.capacity_grams - w.projected_grams} g`,
   );
 
+  if (match.inventory_applied.length > 0 || match.inventory_skipped.length > 0) {
+    out.push(heading('Wardrobe corrections'));
+    out.push('The file is the baseline; these are what you have told me since.');
+    for (const u of match.inventory_applied) out.push(`  ${u.item_id}: ${u.action} -- ${u.reasoning}`);
+    for (const s of match.inventory_skipped) out.push(`  NOT APPLIED  ${s.item_id}: ${s.why}`);
+  }
+
   if (match.accommodation.length > 0) {
     out.push(heading('Accommodation requirements'));
     out.push('Not packable. Confirm these with the booking rather than sourcing them.');

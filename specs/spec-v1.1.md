@@ -247,9 +247,12 @@ These are constraints on the decision, not a substitute for it. They restate §9
   | `leg_field` | a fact about a leg (`laundry_access` so far) | research on the same field | quantities: L4, L5 |
   | `gap_disposition` | what to do about a short capability | the sourcing rules, **including no-substitute** | sourcing: L4, L5 |
   | `slot_assignment` | which owned item answers a slot, or that it stays unfilled | the match scoring | sourcing: L4, L5 |
+  | `inventory_update` | what the traveller owns changed | **`specs/wardrobe.json`** | sourcing: L4, L5 |
+
+  `inventory_update` treats the wardrobe file the way `leg_field` treats research: the file is the baseline, the decision is the correction. A hand-maintained inventory is out of date the moment someone buys something, and the person knows what is in their cupboard. `acquired` for an item the file has never heard of must carry `attributes` including `satisfies` — an item with no weight vanishes from the capacity check and an item satisfying nothing answers no requirement, so the handler refuses it with the missing fields named rather than storing a stub. Acquiring changes what you own, never what the day demands, so it stops at the arithmetic and never reaches L3.
 
   All three outrank what L4 would otherwise conclude. That is the point of a decision: the traveller phoned the accommodation, or has decided to rent, or knows which of their own jackets they mean, and none of it is something the arithmetic can second-guess. `item_id: null` on a `slot_assignment` is a real answer — the slot stays deliberately unfilled, and the gap becomes `accept_risk` rather than something to source.
-- `QUESTION#*` survives. A question already declined is not re-asked.
+- `QUESTION#*` survives. A question already declined is not re-asked. A question with `status: "open"` was **raised by the traveller** rather than asked by the agent — something they volunteered that maps to no decision target. It exists so an unclassifiable statement stays visible: classifying something, finding no home for it and moving on is the same loss as never looking, with a step in front of it that resembles diligence.
 - `LEG#*#RESEARCH#*` is append-only, keyed by `as_of`. Re-running research adds a record; it never overwrites one. The prior finding stays readable.
 - `PROFILE`, `MATCH`, `REQUIREMENT#*` are regenerable and may be overwritten freely.
 

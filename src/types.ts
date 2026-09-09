@@ -523,12 +523,48 @@ export type DecisionResolution =
       target: 'slot_assignment';
       capability_needed: EquipmentSlot;
       item_id: string | null;
+    }
+  | {
+      /**
+       * The wardrobe file changed under the plan. `specs/wardrobe.json` is the
+       * baseline; this is the correction, the same way a leg_field decision
+       * corrects research. Someone who bought a jacket last week owns a jacket,
+       * whatever the file says.
+       */
+      target: 'inventory_update';
+      item_id: string;
+      action: 'acquired' | 'no_longer_available' | 'quantity_changed';
+      /** Required for `quantity_changed`; defaults to 1 for `acquired`. */
+      quantity?: number;
+      reasoning: string;
+      /**
+       * Required when `acquired` names an item_id the wardrobe does not have.
+       * An item nobody can weigh and that answers no slot is not an item the
+       * plan can use, so the handler refuses it rather than storing a stub.
+       */
+      attributes?: {
+        name: string;
+        category: string;
+        weight_grams: number;
+        criticality: Criticality;
+        replaceable_locally: LocalAvailability;
+        rentable_locally: LocalAvailability;
+        satisfies: EquipmentSlot[];
+        wash_before_reuse?: boolean;
+        contingency?: boolean;
+      };
     };
 
 export interface Question {
   question_id: string;
   asked: string;
-  status: 'deferred' | 'declined' | 'answered';
+  /**
+   * `open` is raised by the traveller rather than asked by the agent: something
+   * they volunteered that maps to no decision target. It exists so an
+   * unclassifiable statement is visible rather than dropped -- "silently
+   * ignored but classified" is still silently ignored.
+   */
+  status: 'deferred' | 'declined' | 'answered' | 'open';
   answer?: string;
   asked_at: string;
 }

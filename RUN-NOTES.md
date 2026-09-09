@@ -419,6 +419,72 @@ New Year centre each need the same arrangement or the helmet has to travel. The
 field cannot express "arrange this on each of these three legs", so the caveat
 lives in prose where nothing downstream can act on it.
 
+## inventory_update, and the volunteer channel
+
+A fourth target, and a way for the traveller to say something nobody asked
+about.
+
+**`inventory_update`** treats `specs/wardrobe.json` the way `leg_field` treats
+research: the file is a baseline someone maintains by hand, and it is out of
+date the moment they buy something. Three actions -- `acquired`,
+`no_longer_available`, `quantity_changed` -- and the later decision wins.
+
+An acquired item the file has never heard of must carry `attributes` including
+`satisfies`, or the handler refuses it and says why: without a weight it cannot
+be counted against the bag, without slots it answers no requirement. The effect
+is `sourcing`, so it reaches L4 and L5 and never L3 -- acquiring something
+changes what you own, not what the day demands.
+
+**The volunteer channel.** L5 now checks every reply for anything beyond the
+answer, with `classify_statement` to see which target a statement maps to and
+`record_open_statement` for one that maps to none. An unclassifiable statement
+becomes a `QUESTION#*` with `status: "open"` -- raised by the traveller rather
+than asked by the agent, and free of the question budget.
+
+That last part is the point rather than a fallback. Classifying something,
+finding no home for it and moving on is the same loss as never looking, with a
+step in front that resembles diligence.
+
+**109 tests**, run before spending: per action, precedence over the file,
+non-mutation of the input, the refusal path with its repair text, and an
+`inventory_update` surviving `applyInvalidation` and still correcting the
+wardrobe afterwards.
+
+### Verified live
+
+One reply carrying three things: an answer, a purchase, and a worry.
+
+| | before | after |
+|---|---|---|
+| `insulated_waterproof_gloves` | `buy_before`, short 1/1 | **gone** -- matched by `gloves-ski-insulated` |
+| gaps | 13 (3 buy_before) | **12 (2 buy_before)** |
+| projected packed | 11,080 g | 11,330 g (the gloves are now real carried weight) |
+| open questions | 0 | **1** |
+| profile | unchanged | **unchanged** |
+
+L5 spent 2 of 6 questions, recorded 11 decisions and 1 open statement, $0.87.
+L6 classified the acquisition as `sourcing`, re-ran L4 and L5 only, $0.26.
+
+The decision it wrote is worth reading, because none of it was dictated:
+
+> Criticality A because the profile marks insulated waterproof gloves required
+> across three alpine_winter_high legs. replaceable_locally hard, on the
+> traveller's own account that resort-shop replacement is not available at a
+> sane price, which is consistent with the research finding that put this in
+> buy_before.
+
+And the ETIAS worry, which maps to nothing:
+
+> Border-entry authorisation is not a packable capability and maps to none of
+> the four decision targets.
+
+Recorded as `open-etias-timing` rather than dropped.
+
+Note the projected weight went **up** by 250 g, and that is correct. The gloves
+were a gap with no comparable owned item, so they carried no weight in the
+projection; owning them makes them real carried weight. The plan is more honest
+and slightly heavier, which is the right direction for both numbers.
+
 ## The Kilimanjaro fixture
 
 `fixtures/trip-kilimanjaro.txt`. Added as a third acceptance fixture. Nothing

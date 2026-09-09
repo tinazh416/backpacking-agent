@@ -234,8 +234,38 @@ export const decisionSchema = z.object({
         // null is deliberate: the traveller decided it stays unfilled.
         item_id: z.string().min(1).nullable(),
       }),
+      z.object({
+        target: z.literal('inventory_update'),
+        item_id: z.string().min(1),
+        action: z.enum(['acquired', 'no_longer_available', 'quantity_changed']),
+        quantity: z.number().int().nonnegative().optional(),
+        reasoning: z.string().min(1),
+        // Only needed when acquiring something the wardrobe has never heard of.
+        // The handler checks that, because only it can see the wardrobe.
+        attributes: z
+          .object({
+            name: z.string().min(1),
+            category: z.string().min(1),
+            weight_grams: z.number().nonnegative(),
+            criticality: z.enum(CRITICALITY),
+            replaceable_locally: z.enum(LOCAL_AVAILABILITY),
+            rentable_locally: z.enum(LOCAL_AVAILABILITY),
+            satisfies: z.array(z.enum(EQUIPMENT_SLOTS)).min(1),
+            wash_before_reuse: z.boolean().optional(),
+            contingency: z.boolean().optional(),
+          })
+          .optional(),
+      }),
     ])
     .optional(),
+});
+
+export const openStatementSchema = z.object({
+  question_id: z.string().min(1),
+  /** What the traveller said, in their words. */
+  statement: z.string().min(1),
+  /** Why it maps to no decision target. Says what would be needed to act on it. */
+  why_unclassified: z.string().min(1, 'say what would be needed to act on this, not just that it does not fit'),
 });
 
 export const askUserSchema = z.object({

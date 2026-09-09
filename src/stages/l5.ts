@@ -16,9 +16,9 @@
 
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { askUserSchema, decisionSchema } from '../schemas.js';
+import { askUserSchema, decisionSchema, openStatementSchema } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
-import { askUser, recordDecision } from '../tools/handlers.js';
+import { askUser, recordDecision, recordOpenStatement } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
 import { questionKey, tripPrefix } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
@@ -47,6 +47,8 @@ export interface L5Output {
   /** What the model said at the end, in its own words. */
   narrative: string;
   questionsAsked: number;
+  /** Things volunteered that mapped to no target, recorded rather than dropped. */
+  openStatements: number;
   decisions: Decision[];
   /** Answers given this session. What L6 reacts to. */
   answers: { question_id: string; question: string; answer: string }[];
@@ -68,13 +70,21 @@ export async function runL5(
       stage: 'L5',
       stubbed: false,
       keysWritten: [],
-      output: { report, narrative: '', questionsAsked: 0, decisions: [], answers: [] },
+      output: {
+        report,
+        narrative: '',
+        questionsAsked: 0,
+        openStatements: 0,
+        decisions: [],
+        answers: [],
+      },
     };
   }
 
   const keysWritten: string[] = [];
   const answers: L5Output['answers'] = [];
   let questionsAsked = 0;
+  let openStatements = 0;
   let toolCalls = 0;
 
   const server = createSdkMcpServer({
@@ -146,12 +156,57 @@ export async function runL5(
         },
       ),
       tool(
+        'classify_statement',
+        'What decision target a volunteered statement maps to, and what that target needs. Check here before recording, and use record_open_statement if nothing fits.',
+        { statement: z.string().min(1).describe('What the traveller said, in their words.') },
+        async (args) => {
+          toolCalls++;
+          const ids = loadWardrobe().map((i) => i.item_id);
+          return text(
+            [
+              `Statement: ${args.statement}`,
+              '',
+              'The four targets, and what each needs:',
+              '  leg_field         a fact about a leg. Needs field ("laundry_access"), leg_id, value.',
+              '  gap_disposition   what to do about a short capability. Needs capability_needed,',
+              '                    recommendation, and sourcing_window where the leg is part of it.',
+              '  slot_assignment   which owned item answers a slot. Needs capability_needed and',
+              '                    item_id, or item_id null for deliberately unfilled.',
+              '  inventory_update  what they own changed. Needs item_id, action (acquired /',
+              '                    no_longer_available / quantity_changed), quantity for a change,',
+              '                    and for an acquired item the wardrobe does not know: attributes',
+              '                    with name, category, weight_grams, criticality,',
+              '                    replaceable_locally, rentable_locally and satisfies.',
+              '',
+              `Known item_ids: ${ids.join(', ')}`,
+              '',
+              'If none of these fits, call record_open_statement. Do not drop it and do not',
+              'stretch it into a target it does not belong in.',
+            ].join('\n'),
+          );
+        },
+      ),
+      tool(
+        'record_open_statement',
+        'Record something the traveller volunteered that maps to no decision target. It becomes an open question in the plan rather than being lost. Does not count against the question budget.',
+        openStatementSchema.shape,
+        async (args) => {
+          toolCalls++;
+          const r = recordOpenStatement(store, tripId, args);
+          if (!r.ok) return errorText(r.error);
+          keysWritten.push(...r.keysWritten);
+          openStatements++;
+          return text(r.summary);
+        },
+      ),
+      tool(
         'record_decision',
         'Record something the traveller has decided, with their reasoning. A decision survives every later recomputation and is not re-litigated.',
         decisionSchema.shape,
         async (args) => {
           toolCalls++;
-          const r = recordDecision(store, tripId, args);
+          const knownItemIds = new Set(loadWardrobe().map((i) => i.item_id));
+          const r = recordDecision(store, tripId, args, knownItemIds);
           if (!r.ok) return errorText(r.error);
           keysWritten.push(...r.keysWritten);
           return text(r.summary);
@@ -178,6 +233,10 @@ export async function runL5(
     '',
     'Start by reading the plan. Then talk to them: what the numbers mean, what is',
     'worth deciding now, and what you need from them. Record what they decide.',
+    '',
+    'After every answer, check whether they said anything beyond the answer to the',
+    'question you asked. People volunteer things. Classify each one and record it',
+    'in its own right before you carry on.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -192,6 +251,8 @@ export async function runL5(
         'mcp__l5__read_plan',
         'mcp__l5__read_wardrobe',
         'mcp__l5__ask_user',
+        'mcp__l5__classify_statement',
+        'mcp__l5__record_open_statement',
         'mcp__l5__record_decision',
       ],
       settingSources: [],
@@ -228,13 +289,14 @@ export async function runL5(
 
   console.log(
     `  [L5] ${toolCalls} tool calls, $${costUsd.toFixed(4)}, ` +
-      `${questionsAsked}/${QUESTION_BUDGET} questions asked, ${decisions.length} decision(s)`,
+      `${questionsAsked}/${QUESTION_BUDGET} questions asked, ${decisions.length} decision(s)` +
+      (openStatements > 0 ? `, ${openStatements} open statement(s)` : ''),
   );
 
   return {
     stage: 'L5',
     stubbed: false,
     keysWritten,
-    output: { report, narrative, questionsAsked, decisions, answers },
+    output: { report, narrative, questionsAsked, openStatements, decisions, answers },
   };
 }

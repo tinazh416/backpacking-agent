@@ -18,6 +18,7 @@ import {
   researchBatchSchema,
   askUserSchema,
   decisionSchema,
+  openStatementSchema,
 } from '../schemas.js';
 import { slotLabel } from '../types.js';
 import type { Day, Decision, Itinerary, Leg, ProfileEntry, Question, ResearchFinding } from '../types.js';
@@ -35,6 +36,7 @@ import {
   researchKey,
 } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
+import { whyNotApplicable } from '../l4/inventory.js';
 
 export type ToolResult =
   | { ok: true; summary: string; keysWritten: string[] }
@@ -473,10 +475,41 @@ export async function askUser(
  * regeneration downstream and replays into L4 rather than being re-derived.
  * That is what makes a resolution durable instead of a single turn.
  */
-export function recordDecision(store: TripStore, tripId: string, payload: unknown): ToolResult {
+export function recordDecision(
+  store: TripStore,
+  tripId: string,
+  payload: unknown,
+  /** Item ids the wardrobe knows. Only the caller can see the wardrobe file. */
+  knownItemIds: Set<string> = new Set(),
+): ToolResult {
   const { data, error } = parseOr(decisionSchema, payload, 'record_decision');
   if (error) return fail(error);
-  const d = data as { decision_id: string; subject: string; choice: string; reasoning: string };
+  const d = data as Decision;
+
+  // An inventory correction that cannot be applied is the traveller's
+  // information half-captured. Refuse it now, with the missing fields named,
+  // rather than storing something L4 will silently skip.
+  const r = d.resolves;
+  if (r && 'target' in r && r.target === 'inventory_update') {
+    const why = whyNotApplicable(
+      {
+        item_id: r.item_id,
+        action: r.action,
+        quantity: r.quantity,
+        reasoning: r.reasoning,
+        attributes: r.attributes,
+        decision_id: d.decision_id,
+      },
+      knownItemIds,
+    );
+    if (why) {
+      const known = [...knownItemIds].slice(0, 12).join(', ');
+      return fail(
+        `record_decision: ${why}`,
+        knownItemIds.size > 0 ? `Known item_ids include: ${known}.` : '',
+      );
+    }
+  }
 
   const key = decisionKey(tripId, d.decision_id);
   const existing = store.get<Decision>(key);
@@ -487,6 +520,48 @@ export function recordDecision(store: TripStore, tripId: string, payload: unknow
     summary: existing
       ? `decision ${d.decision_id} changed from "${existing.choice}" to "${d.choice}"`
       : `decision recorded: ${d.subject} -> ${d.choice}`,
+    keysWritten: [key],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// L5 — record_open_statement
+// ---------------------------------------------------------------------------
+
+/**
+ * Something the traveller volunteered that maps to no decision target.
+ *
+ * This exists because the alternative is worse than doing nothing: classifying
+ * a statement, finding no home for it, and moving on is still losing it — only
+ * now with a step that looks like diligence. An open question is visible in the
+ * plan, survives every re-plan like any other QUESTION key, and costs nothing
+ * against the question budget because nobody is being asked anything.
+ */
+export function recordOpenStatement(
+  store: TripStore,
+  tripId: string,
+  payload: unknown,
+): ToolResult {
+  const { data, error } = parseOr(openStatementSchema, payload, 'record_open_statement');
+  if (error) return fail(error);
+  const s = data as { question_id: string; statement: string; why_unclassified: string };
+
+  const key = questionKey(tripId, s.question_id);
+  if (store.has(key)) {
+    return { ok: true, summary: `already recorded: ${s.question_id}`, keysWritten: [] };
+  }
+
+  const record: Question = {
+    question_id: s.question_id,
+    asked: s.statement,
+    status: 'open',
+    asked_at: new Date().toISOString(),
+  };
+  store.put(key, { ...record, why_unclassified: s.why_unclassified }, 'L5');
+
+  return {
+    ok: true,
+    summary: `recorded as an open question: ${s.statement.slice(0, 80)}`,
     keysWritten: [key],
   };
 }

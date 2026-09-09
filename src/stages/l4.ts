@@ -41,6 +41,7 @@ import type { Trip } from '../types.js';
 import { laundryDaysFor, longestLaundryFreeRun, resolveLaundryDetailed } from '../l4/laundry.js';
 import { demandFrom, joinWardrobe, requirementsFrom } from '../l4/match.js';
 import { weightReport } from '../l4/weight.js';
+import { applyInventoryUpdates } from '../l4/inventory.js';
 
 export function loadWardrobe(path = 'specs/wardrobe.json'): Item[] {
   const raw = JSON.parse(readFileSync(path, 'utf8'));
@@ -59,6 +60,10 @@ export interface L4Output extends MatchResult {
   /** Contradictory laundry resolutions, recorded rather than settled quietly. */
   laundry_conflicts: string[];
   laundry_by_leg: Record<string, string>;
+  /** Corrections to the wardrobe file that the traveller supplied. */
+  inventory_applied: { item_id: string; action: string; reasoning: string }[];
+  /** Corrections that could not be applied, and what was missing. */
+  inventory_skipped: { item_id: string; why: string }[];
 }
 
 export async function runL4(
@@ -99,7 +104,10 @@ export async function runL4(
   const demand = demandFrom(profile, dayToLeg, dayToDate, run);
   const requirements = requirementsFrom(tripId, demand, run, laundryDays);
 
-  const wardrobe = loadWardrobe();
+  // The file is the baseline; decisions are the correction. Someone who bought
+  // a jacket last week owns a jacket, whatever wardrobe.json says.
+  const inventory = applyInventoryUpdates(loadWardrobe(), decisions);
+  const wardrobe = inventory.items;
   const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs, decisions);
   const weight = weightReport(join.carried, legs, days, trip.bag_capacity_grams, join.gaps, wardrobe);
 
@@ -113,6 +121,12 @@ export async function runL4(
     accommodation: join.accommodation,
     laundry_conflicts: laundryConflicts,
     laundry_by_leg: Object.fromEntries([...resolved]),
+    inventory_applied: inventory.applied.map((u) => ({
+      item_id: u.item_id,
+      action: u.action,
+      reasoning: u.reasoning,
+    })),
+    inventory_skipped: inventory.skipped.map((s) => ({ item_id: s.update.item_id, why: s.why })),
   };
 
   const keys: string[] = [matchKey(tripId)];
@@ -123,6 +137,14 @@ export async function runL4(
     store.put(key, r, 'L4');
     keys.push(key);
   }
+
+  if (inventory.applied.length > 0) {
+    console.log(
+      `  [L4] wardrobe corrected by ${inventory.applied.length} decision(s): ` +
+        inventory.applied.map((u) => `${u.item_id} ${u.action}`).join(', '),
+    );
+  }
+  for (const s of inventory.skipped) console.error(`  [L4] inventory update skipped -- ${s.why}`);
 
   console.log(
     `  [L4] laundry-free run ${run.days}d across ${run.legs.length} leg(s)` +

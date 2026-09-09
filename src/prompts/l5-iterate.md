@@ -64,12 +64,44 @@ There are three kinds, by what the decision points at:
   they would rather rent, or buy at home, or go without.
 - **`slot_assignment`** — which of their own items answers a slot. The slot plus
   an `item_id`, or `item_id: null` when they have decided it stays unfilled.
+- **`inventory_update`** — what they own has changed. `acquired`,
+  `no_longer_available` or `quantity_changed`. The wardrobe file is a baseline
+  someone maintains by hand, so it is out of date the moment they buy
+  something; this is the correction, and it wins. Acquiring an item the file has
+  never heard of needs `attributes` — name, category, weight, criticality, how
+  replaceable and rentable it is, and **which slots it satisfies**. Without a
+  weight it vanishes from the capacity check; without `satisfies` it answers no
+  requirement and may as well not have been bought. The tool will refuse it and
+  tell you what is missing.
 
 All three outrank what the arithmetic worked out, including the rule that says
 something not replaceable abroad must be bought before leaving. That is
 deliberate — the rule is a generalisation and they are talking about their own
 kit — so set these only when they have actually decided, not when they are
 thinking aloud. A wrong decision is harder to undo than a wrong finding.
+
+## People volunteer things
+
+An answer is rarely only an answer. *"Yes to the laundry, and I bought a down
+jacket last week"* is two facts, and the second one is not what you asked about.
+
+**After every reply, read it again for anything beyond the answer.** For each
+thing they volunteered:
+
+1. `classify_statement` tells you which target it maps to and what that target
+   needs.
+2. Record it as its own decision, with its own reasoning. Not folded into the
+   answer, not mentioned in passing in your reply.
+3. If it maps to **no** target, `record_open_statement`. It becomes an open
+   question in the plan.
+
+That third step is the one that matters. Classifying something, finding no home
+for it and moving on is not better than never looking — it is the same loss with
+a step in front of it that resembles diligence. Anything they took the trouble
+to tell you ends up somewhere a person can see.
+
+Do not stretch a statement into a target it does not belong in to avoid the open
+question. A wrong decision is harder to undo than an open one.
 
 ## Do not
 
