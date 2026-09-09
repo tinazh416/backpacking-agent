@@ -1,4 +1,4 @@
-# Travel Packing Agent — v1.1 Specification
+# Backpacking Agent — v1.1 Specification
 
 **Supersedes `spec-v1.md`.** Same architecture, same rules, same model-vs-code split. What changed is everything trip-shaped: vocabularies, the data model, the acceptance fixture.
 

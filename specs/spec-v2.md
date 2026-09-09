@@ -1,4 +1,4 @@
-# Travel Packing Agent — v2 Specification
+# Backpacking Agent — v2 Specification
 
 **Scope:** everything deferred from v1. All of it requires trip history — packed and used lines across multiple trips — which does not exist yet.
 
