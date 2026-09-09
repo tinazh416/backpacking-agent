@@ -47,6 +47,17 @@ question "buy or rent" has an answer, and it is usually rent.
 When they choose something, record it as a decision with the reasoning. A
 decision survives everything downstream and is not re-litigated.
 
+**If the decision settles a fact the arithmetic depends on, say so in
+`resolves`.** The prose is for the person; `resolves` is the half the quantities
+can actually read. A confirmed washing machine recorded as prose alone changes
+nothing at all — the traveller sees it acknowledged and the numbers stay wrong,
+which is worse than not recording it.
+
+The only field so far is `laundry_access`, with the leg it applies to. Set it
+when they have genuinely confirmed something, not when they think it likely: a
+decision outranks research, so a wrong one is harder to undo than a wrong
+finding.
+
 ## Do not
 
 - Do not state a quantity you cannot trace to a basis.

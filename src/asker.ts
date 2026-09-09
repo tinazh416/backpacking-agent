@@ -16,6 +16,14 @@ import type { Asker } from './tools/handlers.js';
 export interface AskerOptions {
   /** Questions the caller has already answered, keyed by question_id. Used for scripted runs. */
   scripted?: Record<string, string>;
+  /**
+   * Answer every unscripted question with this text. A test affordance and
+   * nothing else: L5 chooses its own question_ids, so there is no way to script
+   * them in advance and therefore no way to exercise the re-plan loop without
+   * it. The answer says plainly that it is scripted, so it cannot be mistaken
+   * for something the traveller said.
+   */
+  answerAll?: string;
 }
 
 /** Reads from the terminal. Returns null when the person defers. */
@@ -27,6 +35,11 @@ export function terminalAsker(options: AskerOptions = {}): Asker {
       const answer = scripted[q.question_id]!;
       stdout.write(`\n  ${q.question}\n  (scripted) ${answer}\n`);
       return answer;
+    }
+
+    if (options.answerAll !== undefined) {
+      stdout.write(`\n  ${q.question}\n  (scripted answer-all) ${options.answerAll}\n`);
+      return options.answerAll;
     }
 
     // No terminal to ask on. Defer rather than block on a readline that will

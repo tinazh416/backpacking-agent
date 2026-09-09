@@ -302,3 +302,57 @@ describe('the France fixture', () => {
     expect(run.end).toBe('2026-12-26');
   });
 });
+
+// --- decisions outrank research --------------------------------------------
+
+describe('a decision replaying into the arithmetic', () => {
+  const decision = (leg_id: string, value: string) => ({
+    decision_id: `d-${leg_id}`,
+    subject: 'laundry',
+    choice: `confirmed ${value}`,
+    reasoning: 'traveller phoned the accommodation',
+    decided_at: '2026-09-09T00:00:00Z',
+    resolves: { field: 'laundry_access' as const, leg_id, value: value as never },
+  });
+
+  it('beats research, whatever the research as_of', () => {
+    // The traveller phoned the place. That outranks an inference from a booking
+    // page dated later.
+    const r = resolveLaundryFor(
+      leg('a', '2026-01-01', 3, 'possible'),
+      [resolution('a', 'none', '2026-12-01')],
+      [decision('a', 'frequent')],
+    );
+    expect(r.value).toBe('frequent');
+    expect(r.source).toBe('decision');
+  });
+
+  it('beats the leg default when there is no research at all', () => {
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [], [decision('a', 'frequent')]);
+    expect(r.value).toBe('frequent');
+  });
+
+  it('ignores a decision about a different leg', () => {
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [], [decision('b', 'frequent')]);
+    expect(r.value).toBe('none');
+    expect(r.source).toBe('leg');
+  });
+
+  it('takes the conservative value when two decisions disagree', () => {
+    const r = resolveLaundryFor(
+      leg('a', '2026-01-01', 3, 'possible'),
+      [],
+      [decision('a', 'frequent'), decision('a', 'occasional')],
+    );
+    expect(r.value).toBe('occasional');
+    expect(r.conflictsWith).toEqual(['frequent']);
+  });
+
+  it('is inert when the decision carries no resolves block', () => {
+    // The bug this exists for: L5 recorded a confirmed washer/dryer as prose
+    // only, and the arithmetic never saw it.
+    const prose = { ...decision('a', 'frequent'), resolves: undefined };
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [], [prose]);
+    expect(r.value).toBe('none');
+  });
+});

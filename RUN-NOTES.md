@@ -9,18 +9,17 @@ The pipeline runs end to end on `fixtures/trip-learn-french-and-ski.txt`:
 
 ## Stage status
 
-L1, L3 and L4 are real. Only L2 is still stubbed, so nothing yet touches the
-network and every research finding is hardcoded.
+All six stages are real. L1-L5 are the pipeline; L6 is the loop around it.
 
 | Stage | State | What the stub does |
 |---|---|---|
 | L1 | **real** | One constrained call plus elicitation. Two tools, no web, no wardrobe. |
-| L2.0 | stub | Hardcoded conditions findings per leg, all `climatology`. Fan-out shape is real: both branches concurrent, all six legs at once. |
-| L2.1 | stub | Hardcoded logistics findings per leg. |
+| L2.0 | **real** | One `query()` per leg with web access. Bounded pool, spawn depth 0. |
+| L2.1 | **real** | Same, plus the only route by which a leg's laundry stops being `possible`. |
 | L3 | **real** | One call, strict schema, no wardrobe tool in the lane. 747 entries over 42 days. |
 | L4 | **real** | Pure functions. Laundry run, quantities, join, dispositions, weights. No model, no network. |
-| L5 | stub | Renders the plan and stops. No conversation, no questions asked. |
-| L6 | not built | Specified in spec section 8a. Needs a working L5 first. |
+| L5 | **real** | Conversation over the plan. Question budget of 6, enforced in code. |
+| L6 | **real** | Re-plan loop. The model picks the stages; the lifecycle rules are code. |
 
 What is real: the store and its key lifecycle, the key builders, the Zod
 schemas, the tool handlers and their validation, the tool lanes, and the prompt
@@ -250,6 +249,68 @@ tests total.
 
 L5 is a stub: it renders the plan and stops rather than asking anything. L6 is
 specified in spec §8a and not started.
+
+## L5 and L6
+
+**L5** is a conversation, not a printout. Four tools, and four things enforced in
+code rather than asked for: one question per call, a question already asked is
+never re-asked, a budget of six, and a decision without reasoning is rejected by
+the schema.
+
+First real run: 6 tool calls, $0.87, 2 of 6 questions spent, 3 decisions. The
+one worth quoting, because it is the stage doing its job:
+
+> Confirmed: washer/dryer in the unit at Chamonix. *"Note for downstream: this
+> does NOT shorten the 14-day binding dry run (28 Nov - 11 Dec, Val Thorens ->
+> Tignes)."*
+
+It confirmed something and then worked out that confirming it changes nothing,
+because the binding constraint is the two UCPA weeks.
+
+**L6** completed a pass: 2 tool calls, $0.23, one re-plan. Its own reasoning is
+the artefact worth keeping:
+
+> Not L2.0: laundry is a supply fact, not a demand fact. Nothing changed about
+> the weather or the activity, so what any day requires is identical.
+>
+> Not L3: a washer changes how many of a thing to carry, never whether the day
+> calls for it.
+
+That is the judgment the stage exists for, and nobody wrote it down in advance.
+
+### Three defects the first L5/L6 run exposed
+
+**1. The never-re-ask guard keyed on question_id.** L5 asked *"Do both pairs need
+to travel, or can the hiking boots be your only footwear?"* twice, as
+`footwear-two-pairs` and `footwear-two-pairs-2`. Rationing questions has to mean
+rationing the questions, not the identifiers; `askUser` now also matches on
+normalised question text.
+
+**2. Decisions did not replay into the arithmetic.** CLAUDE.md says `DECISION#*`
+must "replay into L4". It did not, and could not: a decision was
+`{subject, choice, reasoning}` in free text, and nothing downstream can read
+"there is a washer/dryer in the unit". Checked against the real state: **three
+decisions on file, none of them actionable**, and L4 still read `occasional` for
+Chamonix from research while the traveller had confirmed better.
+
+Decisions now carry an optional `resolves` block in the same shape research
+uses, and a decision **outranks research** — someone who phoned the
+accommodation beats an inference from a booking page, whatever its `as_of`.
+Five tests, including the inert-prose case that started it.
+
+**3. The re-plan runner accepted a stage it cannot run.** L6 asked for L2.1
+scoped to Chamonix; the runner only handles L3 and L4, ran neither for L2.1, and
+reported plain success. So the model believed a laundry finding had been
+appended when none had. It now says what it did not run and why.
+
+### One thing left open
+
+L6 asked for L2.1, and `withDownstream` forced L3 along with it — so L3 re-ran
+for $3.17 and produced 599 entries where the first pass produced 862, *after L6
+had explicitly reasoned that L3 should not run*. The conservative rule
+overrode the correct judgment and churned the profile. Splitting L2.1 into its
+laundry half (which touches only L4) and its supplied-equipment half (which
+touches netting, so L3) is the fix, and it is a model change rather than a tweak.
 
 ## The Kilimanjaro fixture
 

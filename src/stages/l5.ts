@@ -1,29 +1,55 @@
 /**
- * L5 — present the plan and iterate on it.
+ * L5 — iterate with the traveller. REAL.
  *
- * STUB. Renders the plan and lists what is still outstanding, then stops. There
- * is no conversation yet: the real version is a main-agent loop that asks one
- * rationed question at a time and records decisions. See src/prompts/l5-iterate.md.
+ * A conversation over the finished plan. One main-agent loop that reads the
+ * plan, asks rationed questions, and records what the person decides.
  *
- * Output is plain ASCII terminal text. No emoji, no box drawing -- they break
- * on Windows terminals.
+ * What is enforced in code rather than asked for in the prompt:
+ *   - one question per call, because the tool takes one question
+ *   - a question already asked is never re-asked; the handler returns the
+ *     recorded answer instead
+ *   - a question budget, counted here and refused past the limit
+ *   - a decision must carry reasoning, or the schema rejects it
+ *
+ * The system prompt is src/prompts/l5-iterate.md. Edit the markdown, not this.
  */
 
-import { slotLabel } from '../types.js';
-import type { Day, Gap, ProfileEntry, Question, StageResult, Trip } from '../types.js';
-import type { L4Output } from './l4.js';
-import { isDayKey, legKey, metaKey, questionsPrefix } from '../store/keys.js';
+import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
+import { askUserSchema, decisionSchema } from '../schemas.js';
+import { loadPrompt } from '../prompts.js';
+import { askUser, recordDecision } from '../tools/handlers.js';
+import type { Asker } from '../tools/handlers.js';
+import { questionKey, tripPrefix } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
-import { readLegs } from './l2.js';
+import type { Decision, ProfileEntry, Question, StageResult } from '../types.js';
+import { renderPlan } from '../l5/render.js';
+import { loadWardrobe } from './l4.js';
+import type { L4Output } from './l4.js';
 
-const RECOMMENDATION_ORDER = ['buy_before', 'buy_en_route', 'rent', 'substitute', 'accept_risk'] as const;
+const MODEL = 'claude-opus-5';
+const MAX_TURNS = 40;
+const MAX_BUDGET_USD = 4;
 
-function rule(char = '-', width = 74): string {
-  return char.repeat(width);
+/** Rationed, and the ration is visible to the model. Spec section 16 leaves the number open. */
+export const QUESTION_BUDGET = 6;
+
+function text(t: string) {
+  return { content: [{ type: 'text' as const, text: t }] };
+}
+function errorText(t: string) {
+  return { content: [{ type: 'text' as const, text: t }], isError: true };
 }
 
-function heading(text: string): string {
-  return `\n${text}\n${rule('=', text.length)}`;
+export interface L5Output {
+  /** The plan as rendered for the person. */
+  report: string;
+  /** What the model said at the end, in its own words. */
+  narrative: string;
+  questionsAsked: number;
+  decisions: Decision[];
+  /** Answers given this session. What L6 reacts to. */
+  answers: { question_id: string; question: string; answer: string }[];
 }
 
 export async function runL5(
@@ -31,159 +57,184 @@ export async function runL5(
   tripId: string,
   profile: ProfileEntry[],
   match: L4Output,
-): Promise<StageResult<string>> {
-  const trip = store.get<Trip>(metaKey(tripId))!;
-  const legs = readLegs(store, tripId);
-  const out: string[] = [];
+  asker?: Asker,
+): Promise<StageResult<L5Output>> {
+  const report = renderPlan(store, tripId, profile, match);
 
-  out.push(heading(`${trip.name}`));
-  out.push(
-    `${trip.start_date}, ${trip.duration_days} days, ${legs.length} legs, pattern ${trip.pattern}`,
-  );
-  out.push(`Traveller: ski ${trip.traveller.ski_level_at_departure}; French ${trip.traveller.french_level_at_departure} toward ${trip.traveller.french_level_target}`);
-  out.push(`Work: ${trip.work.required_hours_local} local, ${trip.work.offset_hours}h offset, ${trip.work.work_legs.length} work legs`);
-
-  // --- legs -----------------------------------------------------------------
-  out.push(heading('Legs'));
-  for (const leg of legs) {
-    const supplied =
-      leg.equipment_provided_on_site.length > 0
-        ? `supplies ${leg.equipment_provided_on_site.map(slotLabel).join(', ')}`
-        : 'supplies nothing';
-    out.push(
-      `${leg.leg_id.padEnd(18)} ${leg.start_date}  ${String(leg.duration_days).padStart(2)}d  ` +
-        `${leg.climate_band.padEnd(19)} laundry ${leg.laundry_access.padEnd(10)} load ${leg.daily_load}`,
-    );
-    out.push(`${' '.repeat(18)} ${supplied}`);
+  // No one to talk to. Render the plan and stop, rather than holding a
+  // conversation with nobody.
+  if (!asker) {
+    return {
+      stage: 'L5',
+      stubbed: false,
+      keysWritten: [],
+      output: { report, narrative: '', questionsAsked: 0, decisions: [], answers: [] },
+    };
   }
 
-  // --- profile ---------------------------------------------------------------
-  out.push(heading('Attire profile'));
-  const byDay = new Map<string, ProfileEntry[]>();
-  for (const e of profile) {
-    const bucket = byDay.get(e.day_id) ?? [];
-    bucket.push(e);
-    byDay.set(e.day_id, bucket);
-  }
-  for (const leg of legs) {
-    const days = store
-      .keys(legKey(tripId, leg.leg_id))
-      .filter(isDayKey)
-      .map((k) => store.get<Day>(k)!)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    out.push(`\n  ${leg.leg_id} -- ${leg.location}`);
-    for (const day of days) {
-      const entries = byDay.get(day.day_id) ?? [];
-      out.push(`    ${day.date}  ${day.activity_type.join(' + ')}`);
-      for (const e of entries) {
-        const conf = e.confidence < 0.5 ? '  [low confidence]' : '';
-        out.push(`      ${e.necessity.padEnd(12)} ${slotLabel(e.capability_needed)}${conf}`);
-      }
-    }
-  }
+  const keysWritten: string[] = [];
+  const answers: L5Output['answers'] = [];
+  let questionsAsked = 0;
+  let toolCalls = 0;
 
-  // --- requirements ----------------------------------------------------------
-  out.push(heading('Quantities'));
-  const dr = match.dry_run;
-  out.push(
-    dr.days > 0
-      ? `Longest run with no laundry: ${dr.days} days, ${dr.start} to ${dr.end}, across ${dr.legs.length} leg(s) -- ${dr.legs.join(' -> ')}.`
-      : 'Laundry is available every day, so nothing is sized against a dry run.',
-  );
-  out.push('Washable counts come from that run, not from trip length.');
-  const laundry = Object.entries(match.laundry_by_leg)
-    .map(([legId, v]) => `${legId}=${v}`)
-    .join(', ');
-  if (laundry) out.push(`Laundry after research: ${laundry}`);
-  for (const c of match.laundry_conflicts) out.push(`  CONFLICT  ${c}`);
-  for (const r of match.requirements) {
-    const run = r.longest_dry_run_days ? `, longest laundry-free run ${r.longest_dry_run_days}d` : '';
-    const low = r.basis === 'stated-default' || r.confidence < 0.5 ? '  [low confidence]' : '';
-    const what = r.slot_role ? slotLabel(r.slot_role) : (r.item_id ?? '?');
-    out.push(`  ${String(r.qty_required).padStart(2)} x ${what.padEnd(42)} basis ${r.basis}${run}${low}`);
-  }
+  const server = createSdkMcpServer({
+    name: 'l5',
+    version: '1.0.0',
+    instructions: 'Iterate on a finished plan with the person travelling. One question at a time.',
+    tools: [
+      tool(
+        'read_plan',
+        'The plan as the traveller sees it: legs, quantities with their basis, gaps by disposition, weight, escalations, decisions and open questions.',
+        {
+          include_profile: z
+            .boolean()
+            .optional()
+            .describe(
+              'Include the day-by-day attire profile. Long; ask for it only if a question turns on a specific day.',
+            ),
+        },
+        async (args) => {
+          toolCalls++;
+          return text(
+            renderPlan(store, tripId, profile, match, {
+              includeProfile: args.include_profile === true,
+            }),
+          );
+        },
+      ),
+      tool(
+        'read_wardrobe',
+        'What the traveller already owns, with weights and how replaceable or rentable each item is.',
+        {},
+        async () => {
+          toolCalls++;
+          const items = loadWardrobe();
+          return text(
+            items
+              .map(
+                (i) =>
+                  `${i.item_id} | ${i.name} | ${i.weight_grams}g | own ${i.quantity_owned} | ${i.criticality}-tier | replace ${i.replaceable_locally} | rent ${i.rentable_locally}${i.contingency ? ' | contingency' : ''}`,
+              )
+              .join('\n'),
+          );
+        },
+      ),
+      tool(
+        'ask_user',
+        `Put ONE question to the traveller. Lead with the finding, then the question, then what the answer changes. Budget: ${QUESTION_BUDGET} questions for this session.`,
+        askUserSchema.shape,
+        async (args) => {
+          toolCalls++;
+          const id = (args as { question_id: string }).question_id;
+          const already = store.get<Question>(questionKey(tripId, id));
+          if (!already && questionsAsked >= QUESTION_BUDGET) {
+            return errorText(
+              `ask_user: the question budget of ${QUESTION_BUDGET} is spent. Say what is still unresolved and leave it with the traveller rather than asking again.`,
+            );
+          }
+          const r = await askUser(store, tripId, args, asker, 'L5');
+          if (!r.ok) return errorText(r.error);
+          keysWritten.push(...r.keysWritten);
+          if (!already) questionsAsked++;
+          if (r.answer) {
+            answers.push({ question_id: id, question: (args as { question: string }).question, answer: r.answer });
+            return text(`Answer: ${r.answer}\nQuestions left: ${QUESTION_BUDGET - questionsAsked}`);
+          }
+          return text(
+            `Deferred. Recorded so it is not re-asked, and you still cannot assume a value.\nQuestions left: ${QUESTION_BUDGET - questionsAsked}`,
+          );
+        },
+      ),
+      tool(
+        'record_decision',
+        'Record something the traveller has decided, with their reasoning. A decision survives every later recomputation and is not re-litigated.',
+        decisionSchema.shape,
+        async (args) => {
+          toolCalls++;
+          const r = recordDecision(store, tripId, args);
+          if (!r.ok) return errorText(r.error);
+          keysWritten.push(...r.keysWritten);
+          return text(r.summary);
+        },
+      ),
+    ],
+  });
 
-  // --- gaps ------------------------------------------------------------------
-  out.push(heading('Gaps'));
-  out.push('buy_before first, because it is the only group with a deadline.');
-  const grouped = new Map<string, Gap[]>();
-  for (const g of match.gaps) {
-    const bucket = grouped.get(g.recommendation) ?? [];
-    bucket.push(g);
-    grouped.set(g.recommendation, bucket);
-  }
-  for (const rec of RECOMMENDATION_ORDER) {
-    const items = grouped.get(rec);
-    if (!items || items.length === 0) continue;
-    out.push(`\n  ${rec}`);
-    for (const g of items) {
-      const where = g.sourcing_window ? `  (buy on leg: ${g.sourcing_window})` : '';
-      out.push(`    ${slotLabel(g.capability_needed)}${where}`);
-      out.push(`      ${g.reasoning}`);
-    }
-  }
-
-  // --- weight ----------------------------------------------------------------
-  out.push(heading('Weight'));
   const w = match.weight;
-  out.push(`  owned and assigned   ${w.carried_grams} g`);
-  out.push(`  plus the gap list    ${w.projected_grams - w.carried_grams} g`);
-  out.push(`  projected packed     ${w.projected_grams} g`);
-  out.push(`  peak daily carry     ${w.peak_daily_carry_grams} g  on ${w.peak_daily_carry_day}`);
-  out.push(`  capacity             ${w.capacity_grams} g`);
-  if (w.unweighed_gap_items > 0) {
-    out.push(
-      `  ${w.unweighed_gap_items} gap item(s) have no comparable owned item, so their weight is not in this total.`,
+  const task = [
+    'The plan is finished and the traveller is looking at it. Work through it with them.',
+    '',
+    `Question budget: ${QUESTION_BUDGET}. Spend it on what research could not settle.`,
+    '',
+    w.over_capacity_grams > 0
+      ? `The plan is OVER CAPACITY by ${w.over_capacity_grams} g once the gap list is bought. Say so, and by how much, before proposing anything.`
+      : `Projected packed weight is ${w.projected_grams} g against a ${w.capacity_grams} g bag.`,
+    match.escalations.length > 0
+      ? `${match.escalations.length} required or A-tier item(s) are short of their quantity. Escalate rather than cutting them.`
+      : '',
+    match.laundry_conflicts.length > 0
+      ? `${match.laundry_conflicts.length} laundry finding(s) contradict each other. The conservative value was used; say so.`
+      : '',
+    '',
+    'Start by reading the plan. Then talk to them: what the numbers mean, what is',
+    'worth deciding now, and what you need from them. Record what they decide.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const run = query({
+    prompt: task,
+    options: {
+      model: MODEL,
+      systemPrompt: loadPrompt('L5'),
+      mcpServers: { l5: server },
+      allowedTools: [
+        'mcp__l5__read_plan',
+        'mcp__l5__read_wardrobe',
+        'mcp__l5__ask_user',
+        'mcp__l5__record_decision',
+      ],
+      settingSources: [],
+      permissionMode: 'bypassPermissions',
+      maxTurns: MAX_TURNS,
+      maxBudgetUsd: MAX_BUDGET_USD,
+    },
+  });
+
+  let costUsd = 0;
+  let narrative = '';
+  let subtype = '';
+  for await (const message of run) {
+    if (message.type === 'result') {
+      subtype = message.subtype;
+      costUsd = message.total_cost_usd ?? 0;
+      narrative = 'result' in message ? String(message.result ?? '') : '';
+    }
+  }
+
+  if (toolCalls === 0 && costUsd === 0) {
+    throw new Error(
+      `L5 made no tool calls and cost nothing, which usually means the session is missing or expired. ${narrative.slice(0, 200)}`,
     );
   }
-  out.push(
-    w.over_capacity_grams > 0
-      ? `  OVER CAPACITY by ${w.over_capacity_grams} g once the gap list is bought. Stated, not silently trimmed.`
-      : `  within capacity by ${w.capacity_grams - w.projected_grams} g`,
+  if (subtype !== 'success') {
+    console.error(`  [L5] ended "${subtype}" after ${toolCalls} tool calls.`);
+  }
+
+  const decisions = store
+    .keys(`${tripPrefix(tripId)}#DECISION`)
+    .map((k) => store.get<Decision>(k)!)
+    .filter(Boolean);
+
+  console.log(
+    `  [L5] ${toolCalls} tool calls, $${costUsd.toFixed(4)}, ` +
+      `${questionsAsked}/${QUESTION_BUDGET} questions asked, ${decisions.length} decision(s)`,
   );
 
-  // --- outstanding -----------------------------------------------------------
-  const questions = store
-    .keys(questionsPrefix(tripId))
-    .map((k) => store.get<Question>(k)!);
-  if (questions.length > 0) {
-    out.push(heading('Outstanding questions'));
-    out.push('Recorded so they are not re-asked. The real L5 asks these one at a time.');
-    for (const q of questions) {
-      out.push(`  [${q.status}] ${q.asked ?? (q as any).question}`);
-    }
-  }
-
-  if (trip.scopeFlags.length > 0) {
-    out.push(heading('Scope flags'));
-    for (const f of trip.scopeFlags) {
-      out.push(`  ${f.capability}: ${f.reason}`);
-      out.push(`    ${f.recommendation}`);
-    }
-  }
-
-  if (match.accommodation.length > 0) {
-    out.push(heading('Accommodation requirements'));
-    out.push('Not packable. Confirm these with the booking rather than sourcing them.');
-    for (const a of match.accommodation) {
-      out.push(`  ${slotLabel(a.slot as never)}  (legs: ${a.legs.join(', ')})`);
-      out.push(`    ${a.rationale}`);
-    }
-  }
-
-  if (match.escalations.length > 0) {
-    out.push(heading('Escalate before reducing'));
-    out.push('A-tier and required items short of their quantity. Not to be cut quietly.');
-    for (const e of match.escalations) out.push(`  ${e}`);
-  }
-
-  out.push('');
-  out.push(rule());
-  out.push('L1 and L4 are real. L2 and L3 are stubs, so the research behind these');
-  out.push('numbers is hardcoded and no laundry has actually been confirmed.');
-  out.push('See RUN-NOTES.md.');
-  out.push(rule());
-
-  const report = out.join('\n');
-  return { stage: 'L5', stubbed: true, keysWritten: [], output: report };
+  return {
+    stage: 'L5',
+    stubbed: false,
+    keysWritten,
+    output: { report, narrative, questionsAsked, decisions, answers },
+  };
 }

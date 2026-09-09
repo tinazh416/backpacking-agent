@@ -20,6 +20,24 @@ import { runL3 } from '../src/stages/l3.js';
 import { runL4 } from '../src/stages/l4.js';
 import { runL5 } from '../src/stages/l5.js';
 import type { ProfileEntry } from '../src/types.js';
+import { deferAllAsker, terminalAsker } from '../src/asker.js';
+import { runL6 } from '../src/stages/l6.js';
+import { makeReplanRunner } from '../src/l6/runner.js';
+
+/**
+ * A terminal asker when there is a terminal. PACKING_ANSWER_ALL answers every
+ * question with one canned string -- purely so the re-plan loop can be
+ * exercised without a person present, since L5 invents its own question_ids and
+ * they cannot be scripted ahead of time.
+ */
+function interactiveAsker() {
+  const answerAll = process.env.PACKING_ANSWER_ALL;
+  if (answerAll) {
+    console.log('PACKING_ANSWER_ALL is set: every question gets a scripted answer.');
+    return terminalAsker({ answerAll });
+  }
+  return process.stdin.isTTY === true ? terminalAsker() : deferAllAsker;
+}
 
 async function main(): Promise<void> {
   const tripId = process.argv[2];
@@ -61,10 +79,28 @@ async function main(): Promise<void> {
   store.flush();
 
   console.log('\n[L5] present and iterate');
-  const l5 = await runL5(store, tripId, profile!, l4.output);
+  const l5 = await runL5(store, tripId, profile!, l4.output, interactiveAsker());
   const stateFile = store.flush();
 
-  console.log(l5.output);
+  console.log('\n[L6] re-plan: what did those answers invalidate?');
+  const l6 = await runL6(
+    store,
+    tripId,
+    l5.output.answers,
+    makeReplanRunner(store, tripId, profile!),
+  );
+  const stateFile2 = store.flush();
+  for (const p of l6.output.passes) {
+    console.log(`  re-ran ${p.stages.join(', ')} -- ${p.reasoning}`);
+  }
+  if (l6.output.passes.length === 0) console.log(`  no re-plan: ${l6.output.stopped}`);
+
+  console.log(l5.output.report);
+  if (l5.output.narrative) {
+    console.log(`
+${'-'.repeat(74)}
+${l5.output.narrative}`);
+  }
   console.log(`\nstate: ${stateFile}`);
 }
 

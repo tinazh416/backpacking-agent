@@ -476,6 +476,18 @@ export interface Decision {
   choice: string;
   reasoning: string;
   decided_at: string;
+  /**
+   * The machine-readable half. Free text records what was decided for a person
+   * to read; this is what L4 can act on, in the same shape research uses.
+   *
+   * Without it a decision is inert: the traveller confirmed a washer/dryer at
+   * Chamonix, L5 recorded it faithfully, and the arithmetic never saw it --
+   * which makes "decisions replay into L4" untrue.
+   *
+   * A decision outranks research on the same field. A person who has phoned the
+   * accommodation beats an inference from a booking page.
+   */
+  resolves?: { field: 'laundry_access'; leg_id: string; value: LaundryAccess };
 }
 
 export interface Question {

@@ -16,9 +16,26 @@
  */
 
 import { readFileSync } from 'node:fs';
-import type { Day, Item, Leg, MatchResult, ProfileEntry, ResearchFinding, StageResult } from '../types.js';
+import type {
+  Day,
+  Decision,
+  Item,
+  Leg,
+  MatchResult,
+  ProfileEntry,
+  ResearchFinding,
+  StageResult,
+} from '../types.js';
 import { wardrobeSchema } from '../schemas.js';
-import { isDayKey, isLegKey, legsPrefix, matchKey, metaKey, requirementKey } from '../store/keys.js';
+import {
+  isDayKey,
+  isLegKey,
+  legsPrefix,
+  matchKey,
+  metaKey,
+  requirementKey,
+  tripPrefix,
+} from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 import type { Trip } from '../types.js';
 import { laundryDaysFor, longestLaundryFreeRun, resolveLaundryDetailed } from '../l4/laundry.js';
@@ -63,7 +80,12 @@ export async function runL4(
     .filter((k) => k.includes('#RESEARCH#'))
     .flatMap((k) => store.get<{ findings: ResearchFinding[] }>(k)?.findings ?? []);
 
-  const detailed = resolveLaundryDetailed(legs, research);
+  const decisions = store
+    .keys(`${tripPrefix(tripId)}#DECISION`)
+    .map((k) => store.get<Decision>(k)!)
+    .filter(Boolean);
+
+  const detailed = resolveLaundryDetailed(legs, research, decisions);
   const resolved = new Map([...detailed].map(([k, v]) => [k, v.value]));
   const laundryConflicts = [...detailed]
     .filter(([, v]) => v.conflictsWith.length > 0)

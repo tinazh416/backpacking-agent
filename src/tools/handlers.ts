@@ -17,11 +17,14 @@ import {
   profileSchema,
   researchBatchSchema,
   askUserSchema,
+  decisionSchema,
 } from '../schemas.js';
 import { slotLabel } from '../types.js';
-import type { Day, Itinerary, Leg, ProfileEntry, Question, ResearchFinding } from '../types.js';
+import type { Day, Decision, Itinerary, Leg, ProfileEntry, Question, ResearchFinding } from '../types.js';
 import {
   dayKey,
+  decisionKey,
+  tripPrefix,
   isDayKey,
   isLegKey,
   legKey,
@@ -409,7 +412,25 @@ export async function askUser(
   const q = data as Parameters<Asker>[0];
 
   const key = questionKey(tripId, q.question_id);
-  const existing = store.get<Question>(key);
+  let existing = store.get<Question>(key);
+
+  // A question already asked under a different id is still already asked. The
+  // id guard alone let L5 ask "Do both pairs need to travel, or can the hiking
+  // boots be your only footwear?" twice, as footwear-two-pairs and
+  // footwear-two-pairs-2. Rationing questions means rationing the questions,
+  // not the identifiers.
+  if (!existing) {
+    const normalise = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const asked = normalise(q.question);
+    for (const k of store.keys(`${tripPrefix(tripId)}#QUESTION`)) {
+      const other = store.get<Question>(k);
+      if (other && normalise(other.asked) === asked) {
+        existing = other;
+        break;
+      }
+    }
+  }
+
   if (existing) {
     // Rationed and never re-asked. A declined question stays declined.
     return {
@@ -440,5 +461,32 @@ export async function askUser(
     summary: answer === null ? `deferred: ${q.question_id}` : `answered: ${answer}`,
     keysWritten: [key],
     answer,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// L5 — record_decision
+// ---------------------------------------------------------------------------
+
+/**
+ * A decision the traveller made. Human-authored, so it survives every
+ * regeneration downstream and replays into L4 rather than being re-derived.
+ * That is what makes a resolution durable instead of a single turn.
+ */
+export function recordDecision(store: TripStore, tripId: string, payload: unknown): ToolResult {
+  const { data, error } = parseOr(decisionSchema, payload, 'record_decision');
+  if (error) return fail(error);
+  const d = data as { decision_id: string; subject: string; choice: string; reasoning: string };
+
+  const key = decisionKey(tripId, d.decision_id);
+  const existing = store.get<Decision>(key);
+  store.put(key, { ...d, decided_at: new Date().toISOString() }, 'L5');
+
+  return {
+    ok: true,
+    summary: existing
+      ? `decision ${d.decision_id} changed from "${existing.choice}" to "${d.choice}"`
+      : `decision recorded: ${d.subject} -> ${d.choice}`,
+    keysWritten: [key],
   };
 }

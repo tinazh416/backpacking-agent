@@ -10,7 +10,7 @@
  * someone short.
  */
 
-import type { Day, LaundryAccess, Leg, ResearchFinding } from '../types.js';
+import type { Day, Decision, LaundryAccess, Leg, ResearchFinding } from '../types.js';
 
 export interface LaundryDay {
   date: string;
@@ -41,6 +41,8 @@ export interface LaundryResolution {
   /** Other values resolved for the same leg on the same date, if any. */
   conflictsWith: LaundryAccess[];
   as_of?: string;
+  /** Where the value came from. A decision outranks research outranks the leg. */
+  source: 'decision' | 'research' | 'leg';
 }
 
 /**
@@ -55,7 +57,24 @@ export interface LaundryResolution {
  * and "occasional" for the Annecy Christmas week -- and before this the answer
  * came down to array order.
  */
-export function resolveLaundryFor(leg: Leg, research: ResearchFinding[]): LaundryResolution {
+export function resolveLaundryFor(
+  leg: Leg,
+  research: ResearchFinding[],
+  decisions: Decision[] = [],
+): LaundryResolution {
+  // A decision outranks everything. Someone phoned the accommodation; that beats
+  // an inference from a booking page, whatever its as_of. Without this a
+  // decision is inert -- L5 recorded a confirmed washer/dryer at Chamonix and
+  // the arithmetic never saw it, which makes "decisions replay into L4" untrue.
+  const decided = decisions.filter(
+    (d) => d.resolves?.field === 'laundry_access' && d.resolves.leg_id === leg.leg_id,
+  );
+  if (decided.length > 0) {
+    const values = [...new Set(decided.map((d) => d.resolves!.value))];
+    values.sort((a, b) => CONSERVATISM.indexOf(a) - CONSERVATISM.indexOf(b));
+    return { value: values[0]!, conflictsWith: values.slice(1), source: 'decision' };
+  }
+
   const resolutions = research.filter(
     (f) => f.leg_id === leg.leg_id && f.resolves?.field === 'laundry_access',
   );
@@ -64,6 +83,7 @@ export function resolveLaundryFor(leg: Leg, research: ResearchFinding[]): Laundr
     return {
       value: leg.laundry_access === 'possible' ? 'none' : leg.laundry_access,
       conflictsWith: [],
+      source: 'leg',
     };
   }
 
@@ -76,11 +96,16 @@ export function resolveLaundryFor(leg: Leg, research: ResearchFinding[]): Laundr
     value: values[0]!,
     conflictsWith: values.slice(1),
     as_of: latestDate,
+    source: 'research',
   };
 }
 
-export function effectiveLaundryAccess(leg: Leg, research: ResearchFinding[]): LaundryAccess {
-  return resolveLaundryFor(leg, research).value;
+export function effectiveLaundryAccess(
+  leg: Leg,
+  research: ResearchFinding[],
+  decisions: Decision[] = [],
+): LaundryAccess {
+  return resolveLaundryFor(leg, research, decisions).value;
 }
 
 /**
@@ -113,8 +138,9 @@ export function resolveLaundry(legs: Leg[], research: ResearchFinding[]): Map<st
 export function resolveLaundryDetailed(
   legs: Leg[],
   research: ResearchFinding[],
+  decisions: Decision[] = [],
 ): Map<string, LaundryResolution> {
-  return new Map(legs.map((leg) => [leg.leg_id, resolveLaundryFor(leg, research)]));
+  return new Map(legs.map((leg) => [leg.leg_id, resolveLaundryFor(leg, research, decisions)]));
 }
 
 /**

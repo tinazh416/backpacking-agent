@@ -207,6 +207,22 @@ export const wardrobeSchema = z.object({
   items: z.array(itemSchema).min(1),
 });
 
+export const decisionSchema = z.object({
+  decision_id: z.string().min(1),
+  subject: z.string().min(1),
+  choice: z.string().min(1),
+  reasoning: z.string().min(1, 'a decision without reasoning cannot be re-litigated or replayed'),
+  // Set this whenever the decision settles a fact the arithmetic depends on.
+  // Prose alone is inert: L4 cannot read "there is a washer in the unit".
+  resolves: z
+    .object({
+      field: z.literal('laundry_access'),
+      leg_id: z.string().min(1),
+      value: z.enum(LAUNDRY_ACCESS),
+    })
+    .optional(),
+});
+
 export const askUserSchema = z.object({
   question_id: z.string().min(1),
   // One at a time. Never batched.

@@ -18,6 +18,7 @@ export const PROMPT_FILES = {
   'L2.1': 'l2-logistics.md',
   'L3': 'l3-profile.md',
   'L5': 'l5-iterate.md',
+  'L6': 'l6-replan.md',
 } as const;
 
 export type PromptId = keyof typeof PROMPT_FILES;
