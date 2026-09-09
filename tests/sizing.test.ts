@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUFFER, SLOT_SIZING, quantityFor } from '../src/l4/sizing.js';
 import { demandFrom, disposition, joinWardrobe, requirementsFrom } from '../src/l4/match.js';
+import { slotDryRun } from '../src/l4/laundry.js';
 import type { SlotDemand } from '../src/l4/match.js';
 import { EQUIPMENT_SLOTS } from '../src/types.js';
 import type { Item, Leg, ProfileEntry } from '../src/types.js';
@@ -23,7 +24,7 @@ function leg(leg_id: string, start_date: string, duration_days: number): Leg {
 
 function demand(over: Partial<SlotDemand> = {}): SlotDemand {
   return {
-    slot: 'underwear', totalDays: 20, daysInRun: 20, legs: ['a'],
+    slot: 'underwear', totalDays: 20, daysInRun: 20, dates: new Set<string>(), legs: ['a'],
     necessity: 'required', rationale: 'r', confidence: 0.8, ...over,
   };
 }
@@ -104,6 +105,76 @@ describe('demandFrom', () => {
   it('collects the legs a slot is needed on, without duplicates', () => {
     const [d] = demandFrom([entry('d1'), entry('d2'), entry('d3')], dayToLeg, dayToDate, run);
     expect(d.legs).toEqual(['a', 'b']);
+  });
+});
+
+describe('slotDryRun', () => {
+  const day = (date: string, hasLaundry = false) => ({ date, leg_id: 'a', hasLaundry });
+
+  it('counts only the days the slot is actually needed', () => {
+    const days = ['01', '02', '03', '04'].map((d) => day(`2026-01-${d}`));
+    expect(slotDryRun(new Set(['2026-01-01', '2026-01-03']), days)).toBe(2);
+  });
+
+  it('does not reset on a day with no laundry that the slot does not need', () => {
+    // The dirty ones are still in the bag on the days between.
+    const days = ['01', '02', '03'].map((d) => day(`2026-01-${d}`));
+    expect(slotDryRun(new Set(['2026-01-01', '2026-01-03']), days)).toBe(2);
+  });
+
+  it('resets on a laundry day', () => {
+    const days = [day('2026-01-01'), day('2026-01-02', true), day('2026-01-03')];
+    expect(slotDryRun(new Set(['2026-01-01', '2026-01-03']), days)).toBe(1);
+  });
+
+  it('is never zero for a slot the trip needs at all', () => {
+    // The regression. Sizing every slot off the trip-level dry run gave
+    // everyday_socks a quantity of ZERO on the first full pipeline run: it was
+    // needed on twenty days, none of which fell inside the window that happened
+    // to be the longest dry stretch.
+    const days = [
+      day('2026-01-01', true),
+      day('2026-01-02', true),
+      day('2026-01-03'),
+      day('2026-01-04'),
+    ];
+    const tripLevelWindow = new Set(['2026-01-01', '2026-01-02']);
+    expect(slotDryRun(tripLevelWindow, days)).toBe(0); // needed only on laundry days
+    expect(slotDryRun(new Set(['2026-01-03', '2026-01-04']), days)).toBe(2);
+  });
+});
+
+describe('requirementsFrom', () => {
+  it('gives one plus a spare when every day needing the slot also has laundry', () => {
+    // The second half of the zero bug. Socks needed on twenty days that all
+    // have a machine still means packing socks, not none. A count of zero for
+    // something the trip asks for is never the right answer.
+    const days = [
+      { date: '2026-01-01', leg_id: 'a', hasLaundry: true },
+      { date: '2026-01-02', leg_id: 'a', hasLaundry: true },
+    ];
+    const d = [
+      demand({
+        slot: 'everyday_socks',
+        totalDays: 2,
+        daysInRun: 0,
+        dates: new Set(['2026-01-01', '2026-01-02']),
+      }),
+    ];
+    const reqs = requirementsFrom('t', d, { days: 0, start: '', end: '', legs: [] }, days);
+    expect(reqs[0].qty_required).toBe(2);
+    expect(reqs[0].rationale).toContain('all of which have laundry');
+  });
+
+  it('never sizes a needed slot at zero because of where the trip run falls', () => {
+    const days = [
+      { date: '2026-01-01', leg_id: 'a', hasLaundry: true },
+      { date: '2026-01-02', leg_id: 'a', hasLaundry: false },
+      { date: '2026-01-03', leg_id: 'a', hasLaundry: false },
+    ];
+    const d = [demand({ slot: 'everyday_socks', daysInRun: 0, dates: new Set(['2026-01-02', '2026-01-03']) })];
+    const reqs = requirementsFrom('t', d, { days: 0, start: '', end: '', legs: [] }, days);
+    expect(reqs[0].qty_required).toBeGreaterThan(0);
   });
 });
 

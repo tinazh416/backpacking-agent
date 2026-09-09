@@ -22,14 +22,17 @@ import type {
 } from '../types.js';
 import { SLOT_DEFS } from '../types.js';
 import { SLOT_SIZING, quantityFor } from './sizing.js';
-import type { DryRun } from './laundry.js';
+import { slotDryRun } from './laundry.js';
+import type { DryRun, LaundryDay } from './laundry.js';
 
 export interface SlotDemand {
   slot: EquipmentSlot;
   /** Days anywhere in the trip that require it. */
   totalDays: number;
-  /** Days inside the longest laundry-free run that require it. Drives quantity. */
+  /** Days inside the trip-level longest laundry-free run. Reporting only. */
   daysInRun: number;
+  /** Every date the slot is needed. Quantity is sized from this and the laundry days. */
+  dates: Set<string>;
   legs: string[];
   necessity: 'required' | 'recommended' | 'optional';
   rationale: string;
@@ -57,6 +60,7 @@ export function demandFrom(
         slot: e.capability_needed,
         totalDays: 1,
         daysInRun: inRun ? 1 : 0,
+        dates: new Set(date ? [date] : []),
         legs: legId ? [legId] : [],
         necessity: e.necessity,
         rationale: e.rationale,
@@ -66,6 +70,7 @@ export function demandFrom(
     }
     existing.totalDays++;
     if (inRun) existing.daysInRun++;
+    if (date) existing.dates.add(date);
     if (legId && !existing.legs.includes(legId)) existing.legs.push(legId);
     // Keep the most demanding necessity and the reasoning that came with it.
     if (rank[e.necessity] > rank[existing.necessity]) {
@@ -78,10 +83,22 @@ export function demandFrom(
   return [...bySlot.values()].sort((a, b) => a.slot.localeCompare(b.slot));
 }
 
-export function requirementsFrom(tripId: string, demand: SlotDemand[], run: DryRun): Requirement[] {
+export function requirementsFrom(
+  tripId: string,
+  demand: SlotDemand[],
+  run: DryRun,
+  laundryDays: LaundryDay[] = [],
+): Requirement[] {
   return demand.map((d) => {
     const sizing = SLOT_SIZING[d.slot];
-    const qty = quantityFor(d.slot, d.daysInRun);
+    // The slot's own dry run, not the trip's. See slotDryRun.
+    const rawRun = laundryDays.length > 0 ? slotDryRun(d.dates, laundryDays) : d.daysInRun;
+    // A run of zero means the slot is only ever needed on days that also have
+    // laundry -- washable between every use. That is one, not none. Anything the
+    // profile asks for at all has a floor of one before the buffer, because a
+    // count of zero for something the trip needs is never the right answer.
+    const ownRun = d.totalDays > 0 ? Math.max(1, rawRun) : rawRun;
+    const qty = quantityFor(d.slot, ownRun);
     const basis =
       sizing.sizing === 'laundry-cycle'
         ? 'laundry-cycle'
@@ -90,16 +107,18 @@ export function requirementsFrom(tripId: string, demand: SlotDemand[], run: DryR
           : 'one-per-trip';
 
     const rationale =
-      basis === 'laundry-cycle'
-        ? `${d.daysInRun} of the ${run.days} days in the longest laundry-free run need this, at ${sizing.wears_between_washes ?? 1} wear(s) each, plus one spare.`
-        : `Needed on ${d.totalDays} day(s) across ${d.legs.length} leg(s). ${d.rationale}`;
+      basis !== 'laundry-cycle'
+        ? `Needed on ${d.totalDays} day(s) across ${d.legs.length} leg(s). ${d.rationale}`
+        : rawRun === 0
+          ? `Needed on ${d.totalDays} day(s), all of which have laundry, so one in use plus one spare.`
+          : `Longest stretch needing this with no laundry in between is ${rawRun} day(s), out of ${d.totalDays} across the trip, at ${sizing.wears_between_washes ?? 1} wear(s) each, plus one spare.`;
 
     return {
       trip_id: tripId,
       slot_role: d.slot,
       qty_required: qty,
       basis,
-      ...(basis === 'laundry-cycle' ? { longest_dry_run_days: run.days } : {}),
+      ...(basis === 'laundry-cycle' ? { longest_dry_run_days: ownRun } : {}),
       rationale,
       confidence: d.confidence,
     };

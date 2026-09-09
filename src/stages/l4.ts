@@ -73,8 +73,9 @@ export async function runL4(
   const dayToLeg = new Map(days.map((d) => [d.day_id, d.leg_id]));
   const dayToDate = new Map(days.map((d) => [d.day_id, d.date]));
 
+  const laundryDays = laundryDaysFor(legs, days, resolved);
   const demand = demandFrom(profile, dayToLeg, dayToDate, run);
-  const requirements = requirementsFrom(tripId, demand, run);
+  const requirements = requirementsFrom(tripId, demand, run, laundryDays);
 
   const wardrobe = loadWardrobe();
   const join = joinWardrobe(tripId, demand, requirements, wardrobe, legs);

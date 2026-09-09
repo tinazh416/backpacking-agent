@@ -199,6 +199,58 @@ The plan is telling the truth about what the evidence supports. It is also,
 correctly, the loudest possible argument for answering the deferred laundry
 question. Confirming the two Annecy weeks alone cuts the run from 42 days to 20.
 
+## The full pipeline, all four stages real
+
+France fixture, end to end. L1 $1.28, L2 $15.14, L3 $3.35.
+
+| | before research | after research |
+|---|---|---|
+| longest laundry-free run | 42 days, 6 legs | **14 days, 2 legs** (Val Thorens -> Tignes) |
+| projected packed weight | 22,490 g | **12,830 g** |
+| over a 12,000 g ceiling | 10,490 g | **830 g** |
+
+L2.1 resolved five of six legs -- Chamonix, both Annecy weeks and the New Year
+centre -- which broke the single 42-day stretch into a 14-day one over the two
+UCPA weeks that genuinely have nothing. That is the whole argument for research
+in one line: the plan went from 10.5 kg over to 830 g over on evidence alone,
+without a single requirement being cut.
+
+Both contradictory resolutions surfaced rather than being settled quietly:
+
+    CONFLICT  leg-3-tignes: research says possible and occasional on the same date
+    CONFLICT  leg-5-annecy-christmas: research says occasional and frequent on the same date
+
+Ski hardware still generates zero gaps.
+
+### The zero bug
+
+The first full run sized **everyday_socks at 0** while the profile asked for them
+on twenty days. Four more slots the same.
+
+Quantities were sized from days needed *inside the trip's single longest dry
+run*. Anything not needed during that particular fourteen-day window scored
+zero, and a plan that tells someone to pack no socks is worse than one that
+tells them to pack forty.
+
+Two fixes, because there were two causes:
+
+- **Per-slot dry runs.** `slotDryRun` walks the trip counting only days that
+  need the slot, resetting on a laundry day. The trip-level run is the special
+  case where a slot is needed every day. This fixed the slots needed outside
+  the window.
+- **A floor of one.** Four slots were still zero after that, correctly: they are
+  only ever needed on days that also have laundry, so their own run really is
+  zero. But washable-between-every-use means one in use and one spare, not none.
+  Anything the profile asks for at all now floors at one before the buffer.
+
+Five regression tests, including the exact shape of the original failure. 47
+tests total.
+
+### Still not built
+
+L5 is a stub: it renders the plan and stops rather than asking anything. L6 is
+specified in spec §8a and not started.
+
 ## The Kilimanjaro fixture
 
 `fixtures/trip-kilimanjaro.txt`. Added as a third acceptance fixture. Nothing

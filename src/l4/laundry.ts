@@ -117,6 +117,30 @@ export function resolveLaundryDetailed(
   return new Map(legs.map((leg) => [leg.leg_id, resolveLaundryFor(leg, research)]));
 }
 
+/**
+ * The longest run of days *on which this slot is needed* with no laundry in
+ * between. A day with no laundry where the slot is not needed neither adds to
+ * the count nor resets it -- the dirty ones are still in the bag.
+ *
+ * Sizing every slot off the trip-level run is wrong, and wrong in the worst
+ * direction: the first real run of the full pipeline sized everyday_socks at
+ * ZERO because none of the twenty days that needed them fell inside the
+ * fourteen-day window that happened to be the longest dry stretch.
+ */
+export function slotDryRun(neededDates: Set<string>, days: LaundryDay[]): number {
+  const ordered = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  let best = 0;
+  let count = 0;
+  for (const day of ordered) {
+    if (day.hasLaundry) count = 0;
+    else if (neededDates.has(day.date)) {
+      count++;
+      if (count > best) best = count;
+    }
+  }
+  return best;
+}
+
 export function longestLaundryFreeRun(days: LaundryDay[]): DryRun {
   if (days.length === 0) return EMPTY;
 
