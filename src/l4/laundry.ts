@@ -30,19 +30,57 @@ export interface DryRun {
 const EMPTY: DryRun = { days: 0, start: '', end: '', legs: [] };
 
 /**
+ * Least access first. Used to break a tie between contradictory resolutions:
+ * being wrong toward "more laundry" leaves someone short, being wrong toward
+ * less only costs a little weight.
+ */
+const CONSERVATISM: LaundryAccess[] = ['none', 'possible', 'occasional', 'frequent'];
+
+export interface LaundryResolution {
+  value: LaundryAccess;
+  /** Other values resolved for the same leg on the same date, if any. */
+  conflictsWith: LaundryAccess[];
+  as_of?: string;
+}
+
+/**
  * `possible` means nobody has checked, and sizing treats that as `none`. A
  * research record keyed by a later `as_of` overrides it; research is
- * append-only, so the most recent one wins rather than the last one written.
+ * append-only, so the most recent date wins rather than the last one written.
+ *
+ * Two resolutions sharing the most recent date and disagreeing is a
+ * contradiction, and contradictions are never resolved silently. Take the most
+ * conservative and report the disagreement. The first real L2 run produced
+ * exactly this on two legs -- "occasional" and "possible" for Tignes, "frequent"
+ * and "occasional" for the Annecy Christmas week -- and before this the answer
+ * came down to array order.
  */
+export function resolveLaundryFor(leg: Leg, research: ResearchFinding[]): LaundryResolution {
+  const resolutions = research.filter(
+    (f) => f.leg_id === leg.leg_id && f.resolves?.field === 'laundry_access',
+  );
+
+  if (resolutions.length === 0) {
+    return {
+      value: leg.laundry_access === 'possible' ? 'none' : leg.laundry_access,
+      conflictsWith: [],
+    };
+  }
+
+  const latestDate = resolutions.map((f) => f.as_of).sort().at(-1)!;
+  const sameDate = resolutions.filter((f) => f.as_of === latestDate);
+  const values = [...new Set(sameDate.map((f) => f.resolves!.value as LaundryAccess))];
+  values.sort((a, b) => CONSERVATISM.indexOf(a) - CONSERVATISM.indexOf(b));
+
+  return {
+    value: values[0]!,
+    conflictsWith: values.slice(1),
+    as_of: latestDate,
+  };
+}
+
 export function effectiveLaundryAccess(leg: Leg, research: ResearchFinding[]): LaundryAccess {
-  const resolutions = research
-    .filter((f) => f.leg_id === leg.leg_id && f.resolves?.field === 'laundry_access')
-    .sort((a, b) => a.as_of.localeCompare(b.as_of));
-
-  const latest = resolutions[resolutions.length - 1];
-  if (latest) return latest.resolves!.value as LaundryAccess;
-
-  return leg.laundry_access === 'possible' ? 'none' : leg.laundry_access;
+  return resolveLaundryFor(leg, research).value;
 }
 
 /**
@@ -69,6 +107,14 @@ export function laundryDaysFor(
 /** Resolutions per leg, read off research rather than passed in by hand. */
 export function resolveLaundry(legs: Leg[], research: ResearchFinding[]): Map<string, LaundryAccess> {
   return new Map(legs.map((leg) => [leg.leg_id, effectiveLaundryAccess(leg, research)]));
+}
+
+/** The same, with the disagreements kept so L5 can surface them. */
+export function resolveLaundryDetailed(
+  legs: Leg[],
+  research: ResearchFinding[],
+): Map<string, LaundryResolution> {
+  return new Map(legs.map((leg) => [leg.leg_id, resolveLaundryFor(leg, research)]));
 }
 
 export function longestLaundryFreeRun(days: LaundryDay[]): DryRun {

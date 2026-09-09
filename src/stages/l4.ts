@@ -21,7 +21,7 @@ import { wardrobeSchema } from '../schemas.js';
 import { isDayKey, isLegKey, legsPrefix, matchKey, metaKey, requirementKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 import type { Trip } from '../types.js';
-import { laundryDaysFor, longestLaundryFreeRun, resolveLaundry } from '../l4/laundry.js';
+import { laundryDaysFor, longestLaundryFreeRun, resolveLaundryDetailed } from '../l4/laundry.js';
 import { demandFrom, joinWardrobe, requirementsFrom } from '../l4/match.js';
 import { weightReport } from '../l4/weight.js';
 
@@ -39,6 +39,9 @@ export interface L4Output extends MatchResult {
   dry_run: { days: number; start: string; end: string; legs: string[] };
   escalations: string[];
   accommodation: { slot: string; rationale: string; legs: string[] }[];
+  /** Contradictory laundry resolutions, recorded rather than settled quietly. */
+  laundry_conflicts: string[];
+  laundry_by_leg: Record<string, string>;
 }
 
 export async function runL4(
@@ -60,7 +63,11 @@ export async function runL4(
     .filter((k) => k.includes('#RESEARCH#'))
     .flatMap((k) => store.get<{ findings: ResearchFinding[] }>(k)?.findings ?? []);
 
-  const resolved = resolveLaundry(legs, research);
+  const detailed = resolveLaundryDetailed(legs, research);
+  const resolved = new Map([...detailed].map(([k, v]) => [k, v.value]));
+  const laundryConflicts = [...detailed]
+    .filter(([, v]) => v.conflictsWith.length > 0)
+    .map(([legId, v]) => `${legId}: research says ${v.value} and ${v.conflictsWith.join(' and ')} on the same date; the most conservative was used.`);
   const run = longestLaundryFreeRun(laundryDaysFor(legs, days, resolved));
 
   const dayToLeg = new Map(days.map((d) => [d.day_id, d.leg_id]));
@@ -81,6 +88,8 @@ export async function runL4(
     dry_run: { days: run.days, start: run.start, end: run.end, legs: run.legs },
     escalations: join.escalations,
     accommodation: join.accommodation,
+    laundry_conflicts: laundryConflicts,
+    laundry_by_leg: Object.fromEntries([...resolved]),
   };
 
   const keys: string[] = [matchKey(tripId)];

@@ -6,15 +6,34 @@ rental, local purchase, and what the leg supplies. One leg per call.
 ## What matters
 
 **Laundry.** The single most consequential fact you return, because quantities
-are derived from the longest run of days without it. Distinguish carefully:
+are derived from the longest run of days without it — and because you are the
+only stage allowed to settle it.
+
+L1 reads prose and may write only `possible` or `none`. Every leg therefore
+arrives unconfirmed, and `possible` is sized as `none`, so until you resolve
+something the whole trip is treated as one unbroken laundry-free run. On a
+six-week trip that means quantities in the dozens. That is the correct answer to
+the question "what does the evidence support", and it is also why resolving even
+one leg changes the plan more than any other finding you can return.
+
+The four values:
 
 - `frequent` — a machine available whenever wanted.
 - `occasional` — available, but rationed, paid, or shared.
-- `possible` — might exist; unconfirmed. This is a real answer, not a hedge, and
-  it is treated as `none` until confirmed.
+- `possible` — might exist; unconfirmed.
 - `none` — no access.
 
-Do not upgrade `possible` to `occasional` because it seems likely.
+**To settle it, set `resolves` on the finding** to
+`{ field: "laundry_access", value: <one of the four> }`. That field is the only
+route by which a leg stops being `possible`.
+
+Set it when you have something that actually says so: the operator's own
+facilities list, a property description that states a machine in the unit, a
+review describing using one. Do not set it because a place of that type usually
+has one, because a booking page implies it, or because it would be convenient.
+An unresolved leg produces a conservative plan; a wrongly resolved one produces
+a confident plan that leaves someone short. Where you cannot settle it, say so
+plainly in the finding and leave `resolves` off.
 
 **What the leg supplies and reclaims.** All-inclusive centres, outfitters and
 guided programmes issue equipment on arrival and take it back. Confirm the list

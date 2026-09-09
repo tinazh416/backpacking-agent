@@ -91,6 +91,11 @@ export async function runL5(
       : 'Laundry is available every day, so nothing is sized against a dry run.',
   );
   out.push('Washable counts come from that run, not from trip length.');
+  const laundry = Object.entries(match.laundry_by_leg)
+    .map(([legId, v]) => `${legId}=${v}`)
+    .join(', ');
+  if (laundry) out.push(`Laundry after research: ${laundry}`);
+  for (const c of match.laundry_conflicts) out.push(`  CONFLICT  ${c}`);
   for (const r of match.requirements) {
     const run = r.longest_dry_run_days ? `, longest laundry-free run ${r.longest_dry_run_days}d` : '';
     const low = r.basis === 'stated-default' || r.confidence < 0.5 ? '  [low confidence]' : '';

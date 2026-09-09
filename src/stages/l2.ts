@@ -1,163 +1,50 @@
 /**
- * L2.0 conditions research and L2.1 logistics research.
+ * L2.0 conditions research and L2.1 logistics research. REAL.
  *
- * STUB. Hardcoded findings, no web access, no model call. The real version is a
- * parallel query() per leg with scoped tools, writing findings into the store
- * directly. What is real here is the fan-out shape: both branches run at once,
- * and each branch fans out across all six legs at once.
+ * One `query()` per leg per branch, run through a bounded pool. Twelve calls for
+ * a six-leg trip, both branches issued together, each fanning out across legs.
  *
- * Note the source field. Today is months before departure, so every finding is
- * climatology. write_research rejects anything labelled forecast beyond range,
- * which is the check that stops L3 committing on a guess.
+ * These are parallel query() calls and not subagents. The difference matters: a
+ * query() with scoped tools writes its findings into the store directly, so
+ * nothing has to be serialised out of a final message and pointed at. It also
+ * gives per-leg retry, a per-leg budget, and a call count known before the run.
+ *
+ * Spawn depth is 0 because the Task tool is not in the lane. There is nothing
+ * to spawn with.
+ *
+ * The prompts are src/prompts/l2-attire.md and l2-logistics.md.
  */
 
-import type { Leg, ResearchFinding, StageResult } from '../types.js';
+import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
+import { researchBatchSchema } from '../schemas.js';
+import { loadPrompt } from '../prompts.js';
 import { writeResearch } from '../tools/handlers.js';
-import { isLegKey, legsPrefix } from '../store/keys.js';
+import { isDayKey, isLegKey, legKey, legsPrefix, metaKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
+import type { Day, Leg, StageResult, Trip } from '../types.js';
+import { describeLimits, runPool } from '../l2/pool.js';
+import type { PoolLimits } from '../l2/pool.js';
 
-const AS_OF = new Date().toISOString().slice(0, 10);
+const MODEL = 'claude-opus-5';
+const MAX_TURNS_PER_CALL = 24;
 
-export interface ResearchBatch {
-  leg_id: string;
-  topic: string;
-  as_of: string;
-  findings: ResearchFinding[];
-}
-
-function finding(
-  leg_id: string,
-  topic: string,
-  text: string,
-  confidence: number,
-  provenance: string,
-  conflicts_with?: string[],
-): ResearchFinding {
-  return {
-    leg_id,
-    day_id: null,
-    topic,
-    finding: text,
-    source: 'climatology',
-    as_of: AS_OF,
-    confidence,
-    provenance,
-    conflicts_with,
-  };
-}
-
-// --- L2.0 conditions --------------------------------------------------------
-//
-// Keyed by climate band rather than by leg id. Real L1 names its own legs and
-// splits them where it judges best, so a table keyed by leg id silently
-// returned nothing the moment L1 stopped being a stub.
-
-const BY_CLIMATE: Record<string, [string, number][]> = {
-  alpine_winter_low: [
-    ['Sheltered valley around 1000m. Late November daytime near freezing, overnight below. Damp rather than dry cold.', 0.6],
-    ['Lifts are typically not open this early in the season at valley resorts.', 0.55],
-  ],
-  alpine_winter_high: [
-    ['Above the treeline with no natural shelter. Wind exposure high across the whole area.', 0.7],
-    ['Range across a single day runs roughly -15C on an exposed lift to around +5C in the village.', 0.55],
-    ['UV on snow at altitude is high even under cloud. Eye and skin protection is not optional.', 0.75],
-  ],
-  cool_wet: [
-    ['Daytime close to freezing, damp, frequent low cloud. Wet pavement rather than snow.', 0.6],
-    ['Indoor and outdoor swing across a teaching day is wider than the outdoor range alone.', 0.5],
-  ],
+/** Set before anything runs, and logged at the top of the fan-out. */
+export const LIMITS: PoolLimits = {
+  spawnDepth: 0,
+  // Low deliberately. Each call is a Claude Code subprocess, and this fan-out is
+  // the one place in the pipeline where the process count multiplies.
+  concurrency: 3,
+  perCallBudgetUsd: 2,
+  totalBudgetUsd: 18,
 };
 
-const DEFAULT_CONDITIONS: [string, number][] = [
-  ['No band-specific climatology in the stub. Treat as unresearched.', 0.2],
-];
+export type Branch = 'L2.0' | 'L2.1';
 
-// --- L2.1 logistics ---------------------------------------------------------
-//
-// Derived from what the leg itself declares. Note what is NOT here: no finding
-// carries `resolves`, so no leg's laundry is confirmed and every one stays
-// `possible`. A stub must not invent a confirmation -- that is the whole point
-// of the field, and inventing one would hand L4 a shorter dry run than the
-// evidence supports.
-
-function logisticsFor(leg: Leg): [string, number, string][] {
-  const out: [string, number, string][] = [];
-
-  if (leg.equipment_provided_on_site.length > 0) {
-    out.push([
-      `Centre issues ${leg.equipment_provided_on_site.join(', ')} on arrival and reclaims them at the end.`,
-      0.85,
-      'operator description of its own inclusions',
-    ]);
-    out.push([
-      'Anything not named in the operator inclusions is unconfirmed rather than excluded. Absence of evidence is not evidence of absence.',
-      0.25,
-      'unconfirmed',
-    ]);
-  }
-
-  if (leg.laundry_access === 'possible') {
-    out.push([
-      `Laundry at ${leg.location} is unconfirmed. Stays "possible", which sizes as "none", until someone checks.`,
-      0.3,
-      'unconfirmed',
-    ]);
-  }
-
-  if (leg.daily_load === 'laptop_daily') {
-    out.push([
-      'Work happens at the accommodation on this leg, so desk and call-grade connectivity are requirements of the room rather than things to pack.',
-      0.7,
-      'trip description',
-    ]);
-  }
-
-  if (out.length === 0) {
-    out.push(['Nothing logistical recorded for this leg in the stub.', 0.2, 'stub']);
-  }
-  return out;
+function text(t: string) {
+  return { content: [{ type: 'text' as const, text: t }] };
 }
-
-function batchesFor(
-  legs: Leg[],
-  topic: string,
-  rows: (leg: Leg) => [string, number, string?][],
-  defaultProvenance: string,
-): ResearchBatch[] {
-  return legs.map((leg) => ({
-    leg_id: leg.leg_id,
-    topic,
-    as_of: AS_OF,
-    findings: rows(leg).map(([text, conf, prov]) =>
-      finding(leg.leg_id, topic, text, conf, prov ?? defaultProvenance),
-    ),
-  }));
-}
-
-async function runBranch(
-  store: TripStore,
-  tripId: string,
-  legs: Leg[],
-  topic: string,
-  rows: (leg: Leg) => [string, number, string?][],
-  defaultProvenance: string,
-  stage: string,
-): Promise<StageResult<ResearchBatch[]>> {
-  const batches = batchesFor(legs, topic, rows, defaultProvenance);
-
-  // Fan out across legs simultaneously. All six at once, not one after another.
-  const results = await Promise.all(
-    batches.map(async (b) => writeResearch(store, tripId, b)),
-  );
-
-  const keys: string[] = [];
-  results.forEach((r, i) => {
-    if (r.ok) keys.push(...r.keysWritten);
-    // Partial failure: proceed with what returned, log what did not.
-    else console.error(`  [${stage}] leg ${batches[i].leg_id} rejected: ${r.error}`);
-  });
-
-  return { stage, stubbed: true, keysWritten: keys, output: batches };
+function errorText(t: string) {
+  return { content: [{ type: 'text' as const, text: t }], isError: true };
 }
 
 export function readLegs(store: TripStore, tripId: string): Leg[] {
@@ -168,16 +55,234 @@ export function readLegs(store: TripStore, tripId: string): Leg[] {
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
 }
 
+function daysOf(store: TripStore, tripId: string, legId: string): Day[] {
+  return store
+    .keys(legKey(tripId, legId))
+    .filter(isDayKey)
+    .map((k) => store.get<Day>(k)!)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function conditionsTask(trip: Trip, leg: Leg, days: Day[], today: string): string {
+  const activities = [...new Set(days.flatMap((d) => d.activity_type))];
+  return [
+    `Research conditions for one leg. Today is ${today}.`,
+    '',
+    `Leg ${leg.leg_id}: ${leg.location}`,
+    `${leg.start_date}, ${leg.duration_days} days. Climate band ${leg.climate_band}.`,
+    `Elevation ${days[0]?.elevation_band ?? 'unknown'}, exposure ${days[0]?.exposure ?? 'unknown'}.`,
+    `Activities across the leg: ${activities.join(', ')}.`,
+    '',
+    `Traveller: ${JSON.stringify(trip.traveller)}`,
+    '',
+    'Day ids you may attach findings to:',
+    ...days.map((d) => `  ${d.day_id}  ${d.date}  ${d.activity_type.join(' + ')}`),
+    '',
+    'Record findings with write_research. Use a short distinct topic slug per',
+    'call so several batches coexist: conditions:temperature, conditions:wind,',
+    'conditions:uv. Attach day_id where a finding is specific to a day and leave',
+    'it null where it holds across the leg.',
+  ].join('\n');
+}
+
+function logisticsTask(trip: Trip, leg: Leg, days: Day[], today: string): string {
+  return [
+    `Research logistics for one leg. Today is ${today}.`,
+    '',
+    `Leg ${leg.leg_id}: ${leg.location}`,
+    `${leg.start_date}, ${leg.duration_days} days. Accommodation: ${leg.accommodation}.`,
+    `Role: ${leg.role}. Daily load: ${leg.daily_load}.`,
+    `L1 recorded laundry_access as "${leg.laundry_access}". L1 may only write`,
+    '"possible" or "none", so confirming or denying it is your job.',
+    leg.equipment_provided_on_site.length > 0
+      ? `L1 recorded this leg as supplying: ${leg.equipment_provided_on_site.join(', ')}.`
+      : 'L1 recorded this leg as supplying nothing.',
+    '',
+    trip.work.work_legs.includes(leg.leg_id)
+      ? `This is a work leg: ${trip.work.required_hours_local} local, ${trip.work.offset_hours}h offset, video calls ${trip.work.video_calls}.`
+      : 'Not a work leg.',
+    '',
+    'Day ids you may attach findings to:',
+    ...days.map((d) => `  ${d.day_id}  ${d.date}`),
+    '',
+    'Record findings with write_research, one short distinct topic slug per call:',
+    'logistics:laundry, logistics:inclusions, logistics:retail.',
+    '',
+    'If and only if you can confirm what laundry actually exists, set `resolves`',
+    'on that finding to { field: "laundry_access", value: ... }. That is the only',
+    'route by which a leg stops being "possible", and quantities depend on it:',
+    'while it stays unresolved the whole trip is sized as one laundry-free run.',
+    'Do not resolve on a booking page that merely implies a machine.',
+  ].join('\n');
+}
+
+interface LegResult {
+  legId: string;
+  branch: Branch;
+  batches: number;
+  findings: number;
+  resolvedLaundry?: string;
+  rejections: string[];
+}
+
+async function researchOneLeg(
+  store: TripStore,
+  tripId: string,
+  trip: Trip,
+  leg: Leg,
+  branch: Branch,
+  today: string,
+  budgetUsd: number,
+): Promise<{ value: LegResult; costUsd: number }> {
+  const days = daysOf(store, tripId, leg.leg_id);
+  let batches = 0;
+  let findings = 0;
+  let resolvedLaundry: string | undefined;
+  const rejections: string[] = [];
+
+  const server = createSdkMcpServer({
+    name: 'l2',
+    version: '1.0.0',
+    instructions: `Research for leg ${leg.leg_id} only. Findings go through write_research, never into your reply.`,
+    tools: [
+      tool(
+        'write_research',
+        'Record a batch of findings for this leg. Use a short distinct topic slug per call so batches do not collide. Every finding carries source, as_of and a per-day confidence.',
+        researchBatchSchema.shape,
+        async (args) => {
+          const r = writeResearch(store, tripId, args);
+          if (!r.ok) {
+            rejections.push(r.error);
+            return errorText(r.error);
+          }
+          batches++;
+          const payload = args as { findings: { resolves?: { value: string } }[] };
+          findings += payload.findings.length;
+          for (const f of payload.findings) {
+            if (f.resolves) resolvedLaundry = f.resolves.value;
+          }
+          return text(`Written. ${r.summary}`);
+        },
+      ),
+    ],
+  });
+
+  const run = query({
+    prompt:
+      branch === 'L2.0'
+        ? conditionsTask(trip, leg, days, today)
+        : logisticsTask(trip, leg, days, today),
+    options: {
+      model: MODEL,
+      systemPrompt: loadPrompt(branch),
+      mcpServers: { l2: server },
+      // The lane. Web tools to look things up, one tool to record them, and
+      // deliberately no Task -- that is what makes spawn depth 0.
+      allowedTools: ['WebSearch', 'WebFetch', 'mcp__l2__write_research'],
+      settingSources: [],
+      permissionMode: 'bypassPermissions',
+      maxTurns: MAX_TURNS_PER_CALL,
+      maxBudgetUsd: Math.min(LIMITS.perCallBudgetUsd, budgetUsd),
+    },
+  });
+
+  let costUsd = 0;
+  let subtype = '';
+  let resultText = '';
+  for await (const message of run) {
+    if (message.type === 'result') {
+      subtype = message.subtype;
+      costUsd = message.total_cost_usd ?? 0;
+      resultText = 'result' in message ? String(message.result ?? '') : '';
+    }
+  }
+
+  if (batches === 0 && costUsd === 0) {
+    throw new Error(
+      `no tool calls and no cost, which usually means the session is missing or expired. ${resultText.slice(0, 160)}`,
+    );
+  }
+  if (batches === 0) {
+    throw new Error(
+      `ended "${subtype}" without recording anything. ` +
+        (rejections[rejections.length - 1] ?? resultText.slice(0, 160)),
+    );
+  }
+
+  return {
+    value: { legId: leg.leg_id, branch, batches, findings, resolvedLaundry, rejections },
+    costUsd,
+  };
+}
+
 export async function runL2(
   store: TripStore,
   tripId: string,
-): Promise<[StageResult<ResearchBatch[]>, StageResult<ResearchBatch[]>]> {
+): Promise<[StageResult<LegResult[]>, StageResult<LegResult[]>]> {
+  const trip = store.get<Trip>(metaKey(tripId));
+  if (!trip) throw new Error('L2: no trip in state. L1 must run first.');
   const legs = readLegs(store, tripId);
   if (legs.length === 0) throw new Error('L2: no legs in trip state. L1 must run first.');
 
-  // L2.0 and L2.1 are independent, so they are issued together.
-  return Promise.all([
-    runBranch(store, tripId, legs, 'conditions', (l) => BY_CLIMATE[l.climate_band] ?? DEFAULT_CONDITIONS, 'climatology, regional', 'L2.0'),
-    runBranch(store, tripId, legs, 'logistics', logisticsFor, 'operator and town sources', 'L2.1'),
-  ]);
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Both branches and every leg go into one pool, so L2.0 and L2.1 are genuinely
+  // concurrent rather than one branch after the other.
+  const jobs = legs.flatMap((leg) =>
+    (['L2.0', 'L2.1'] as Branch[]).map((branch) => ({ leg, branch })),
+  );
+
+  console.log(describeLimits(LIMITS, jobs.length));
+
+  const failures: string[] = [];
+  const outcome = await runPool(
+    jobs.map(
+      (j) => (budgetLeft: number) =>
+        researchOneLeg(store, tripId, trip, j.leg, j.branch, today, budgetLeft),
+    ),
+    LIMITS,
+    (index, error) => {
+      // Partial failure: proceed with what returned, log what did not.
+      const j = jobs[index]!;
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${j.branch} ${j.leg.leg_id}: ${message}`);
+      console.error(`  [${j.branch}] ${j.leg.leg_id} failed: ${message.slice(0, 160)}`);
+    },
+  );
+
+  if (outcome.skipped > 0) {
+    console.error(
+      `  [L2] ${outcome.skipped} call(s) never started: the $${LIMITS.totalBudgetUsd} total budget was reached.`,
+    );
+  }
+
+  const done = outcome.results.filter((r): r is LegResult => r !== undefined);
+  const summarise = (b: Branch): StageResult<LegResult[]> => {
+    const rows = done.filter((r) => r.branch === b);
+    return {
+      stage: b,
+      stubbed: false,
+      keysWritten: rows.flatMap((r) => Array.from({ length: r.batches }, () => `${r.legId}:${b}`)),
+      output: rows,
+    };
+  };
+
+  const totalFindings = done.reduce((n, r) => n + r.findings, 0);
+  const rejected = done.reduce((n, r) => n + r.rejections.length, 0);
+  const resolved = done.filter((r) => r.resolvedLaundry);
+
+  console.log(
+    `  [L2] ${done.length}/${jobs.length} calls succeeded, ${totalFindings} findings, ` +
+      `$${outcome.spentUsd.toFixed(2)} spent` +
+      (rejected > 0 ? `, ${rejected} rejected batch(es)` : '') +
+      (failures.length > 0 ? `, ${failures.length} failed` : ''),
+  );
+  if (resolved.length > 0) {
+    console.log(
+      `  [L2.1] laundry resolved on ${resolved.length} leg(s): ` +
+        resolved.map((r) => `${r.legId}=${r.resolvedLaundry}`).join(', '),
+    );
+  }
+
+  return [summarise('L2.0'), summarise('L2.1')];
 }

@@ -5,7 +5,8 @@
   "scripts": {
     "interactive": "tsx --env-file-if-exists=.env scripts/run-interactive.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "resume": "tsx --env-file-if-exists=.env scripts/resume.ts"
   },
   "repository": {
     "type": "git",

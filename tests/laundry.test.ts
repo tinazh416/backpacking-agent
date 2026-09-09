@@ -13,6 +13,7 @@ import {
   effectiveLaundryAccess,
   laundryDaysFor,
   longestLaundryFreeRun,
+  resolveLaundryFor,
 } from '../src/l4/laundry.js';
 import type { Day, Leg, ResearchFinding } from '../src/types.js';
 
@@ -178,6 +179,45 @@ describe('effectiveLaundryAccess', () => {
       resolution('a', 'none', '2026-10-01'),
     ]);
     expect(found).toBe('none');
+  });
+
+  it('takes the most conservative when two resolutions share the latest date', () => {
+    // The first real L2 run did exactly this: "occasional" and "possible" for
+    // the same leg on the same day. Before the tiebreak, array order decided a
+    // quantity.
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [
+      resolution('a', 'occasional', '2026-09-09'),
+      resolution('a', 'possible', '2026-09-09'),
+    ]);
+    expect(r.value).toBe('possible');
+    expect(r.conflictsWith).toEqual(['occasional']);
+  });
+
+  it('does not treat a conservative tiebreak as agreement', () => {
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [
+      resolution('a', 'frequent', '2026-09-09'),
+      resolution('a', 'occasional', '2026-09-09'),
+    ]);
+    expect(r.value).toBe('occasional');
+    expect(r.conflictsWith).toEqual(['frequent']);
+  });
+
+  it('prefers a later date over a conservative earlier one', () => {
+    // Recency beats conservatism across dates. The tiebreak is only for a tie.
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [
+      resolution('a', 'none', '2026-09-01'),
+      resolution('a', 'frequent', '2026-10-01'),
+    ]);
+    expect(r.value).toBe('frequent');
+    expect(r.conflictsWith).toEqual([]);
+  });
+
+  it('reports no conflict when both resolutions agree', () => {
+    const r = resolveLaundryFor(leg('a', '2026-01-01', 3, 'possible'), [
+      resolution('a', 'frequent', '2026-09-09'),
+      resolution('a', 'frequent', '2026-09-09'),
+    ]);
+    expect(r.conflictsWith).toEqual([]);
   });
 
   it('ignores a resolution for a different leg', () => {

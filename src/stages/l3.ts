@@ -93,17 +93,41 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
       ),
       tool(
         'read_research',
-        'Findings from L2.0 conditions and L2.1 logistics. Each carries source, as_of and a per-day confidence.',
-        { leg_id: z.string().optional().describe('Limit to one leg. Omit for all legs.') },
+        'Findings for ONE leg, from L2.0 conditions and L2.1 logistics. Each carries source, as_of and a confidence. Call once per leg.',
+        {
+          // Required, not optional. A real research set is a few hundred
+          // findings, and returning all of them in one tool result is a
+          // hundred-kilobyte turn that costs more memory than the whole rest of
+          // the stage. One leg at a time also matches how the profile is built.
+          leg_id: z.string().describe('The leg to read. One per call.'),
+        },
         async (args) => {
           toolCalls++;
           const batches = researchKeys
             .map((k) => store.get<{ leg_id: string; topic: string; as_of: string; findings: ResearchFinding[] }>(k)!)
-            .filter((b) => !args.leg_id || b.leg_id === args.leg_id);
+            .filter((b) => b.leg_id === args.leg_id);
           if (batches.length === 0) {
-            return text('No research on file. Apply documented defaults and mark every entry low confidence.');
+            return text(
+              `No research on file for ${args.leg_id}. Apply documented defaults for its climate band and mark every entry low confidence.`,
+            );
           }
-          return text(JSON.stringify(batches, null, 1));
+          // Compact. The shape is already known from the schema; what the model
+          // needs is the content, the regime and the confidence.
+          const lines = batches.flatMap((b) =>
+            b.findings.map((f) =>
+              [
+                f.day_id ?? 'leg',
+                f.topic,
+                `[${f.source} ${f.as_of} conf ${f.confidence}]`,
+                f.finding,
+                f.conflicts_with?.length ? `(conflicts: ${f.conflicts_with.join('; ')})` : '',
+                f.resolves ? `(resolves ${f.resolves.field}=${f.resolves.value})` : '',
+              ]
+                .filter(Boolean)
+                .join(' | '),
+            ),
+          );
+          return text([`${lines.length} findings for ${args.leg_id}:`, ...lines].join('\n'));
         },
       ),
       tool(
@@ -128,8 +152,9 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
   const task = [
     `Build the attire profile for trip "${tripId}": ${legs.length} legs, ${days.length} days.`,
     '',
-    'Read the itinerary and the research first. Then call write_profile once with',
-    'entries for every day of the trip, transit days included.',
+    'Read the itinerary first, then call read_research once per leg. Then call',
+    'write_profile once, with entries for every day of the trip, transit days',
+    'included.',
     '',
     'capability_needed must be one of these slots exactly:',
     slotReference(),
