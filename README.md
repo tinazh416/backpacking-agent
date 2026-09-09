@@ -90,7 +90,6 @@ research calls. `npm run resume` is a couple of dollars.
         store.ts          one JSON file per trip; refuses lifecycle violations
       tools/
         handlers.ts       every tool handler and its validation
-        registry.ts       lane documentation (see Access paths — not wired)
       stages/             l1 l2 l3 l4 l5 l6 — one file each
       l2/pool.ts          bounded fan-out: concurrency, budget, spawn depth
       l4/
@@ -211,8 +210,10 @@ after each stage, and hands stages what they need. The store refuses lifecycle
 violations from either path: write-once keys cannot be rewritten, append-only
 keys cannot be overwritten.
 
-`src/tools/registry.ts` documents the lanes but is currently unreferenced — the
-`allowedTools` arrays are what actually enforce them, and the two have drifted.
+`allowedTools` is the only place the lanes are written down. There used to be a
+`registry.ts` describing them in parallel; nothing referenced it, it drifted
+within a few stages, and it was deleted. A second source of truth for a boundary
+is worse than none — it reads as authoritative and is not.
 
 ## Research regimes
 

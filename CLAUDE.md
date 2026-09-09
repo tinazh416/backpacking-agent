@@ -46,6 +46,10 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **A volunteered statement that maps to no target becomes an open question.** L5 checks every reply for anything beyond the answer, classifies it, and records what does not fit as `QUESTION#*` with `status: "open"`. Dropping it after classifying it is the same loss as never looking, with a step in front that resembles diligence.
 
+**`allowedTools` is the enforcement point for a stage's lane.** Each stage builds its own MCP server and passes an explicit `allowedTools` array to `query()`. That array is the boundary — not a comment, not a table somewhere else. The absences are what do the work: L3 cannot read the wardrobe because no such tool exists in its lane, and L2 cannot spawn because `Task` is not in the list, which is what "spawn depth 0" means in practice.
+
+There was a `src/tools/registry.ts` describing the lanes in parallel. Nothing referenced it, it drifted from the arrays within a few stages, and it is gone. A second source of truth for a security boundary is worse than none: it reads as authoritative and is not. If you want the lanes documented, document them where they are enforced.
+
 **Never trust a call's final message about what it wrote.** Re-read the store and check.
 
 ## The rules that live in code, not in a prompt
