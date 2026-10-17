@@ -209,12 +209,14 @@ After L5 surfaces gaps and the user reacts, their answer may invalidate work ups
 L6 is a loop. Each pass:
 
 1. **Observe** — read the user's response and the current trip state.
-2. **Orient** — determine what it invalidates. A changed leg invalidates that leg's research, the profile days inside it, and any laundry-free run that crossed its boundary. A changed laundry fact invalidates quantities but not conditions research. A sourcing preference invalidates only the match.
-3. **Decide** — choose the minimum set of stages to re-run. Re-running everything is always correct and always wasteful; deciding what can be reused is the judgment.
-4. **Act** — invalidate the affected keys, re-run the chosen stages, write new state.
+2. **Orient** — name what changed, as topics and decision targets. "The Chamonix place has a washer" is `logistics:laundry`; "I'm skipping Tignes" alters the itinerary and is a new trip, not a re-plan. Reading an arbitrary sentence and saying which topics it touches is the judgment.
+3. **Decide** — code maps those topics to the stages they reach, through the table below, and adds everything downstream. Re-running everything is always correct and always wasteful; what makes the saving safe is that the reach of a topic is fixed and checkable rather than re-argued each pass.
+4. **Act** — invalidate the affected regenerable keys, re-run those stages, write new state.
 5. **Repeat** — until the user has no further changes, or the plan satisfies the capacity constraint.
 
-**The model owns step 3.** No table maps user responses to stage sets. The dependency graph is real but the mapping from an arbitrary statement to a position in it is not enumerable, which is exactly the condition where a model earns its place. Same test as L2: if you can predict which stages a given correction will re-run, it is a script with a model inside it.
+**The model owns step 2, not step 3.** No table maps user responses to topics: the mapping from an arbitrary statement to a position in the dependency graph is not enumerable, which is exactly the condition where a model earns its place. The mapping from a *topic* to the stages it reaches is enumerable, so it is code — `TOPIC_EFFECTS` and `EFFECT_STAGES` in `src/l6/invalidate.ts`, with an unclassified topic reaching everything.
+
+Same test as L2, pointed at the right step: you should not be able to predict which topics a given correction will name, and you should absolutely be able to predict which stages a named topic will reach. If the second one is unpredictable, the reach has leaked back into the model.
 
 ### What a change reaches
 
@@ -418,7 +420,7 @@ Assert those. Do not assert a leg count.
 
 ## 11. Model vs. code split
 
-Unchanged from v1.
+Unchanged from v1 except for the L6 rows, which v1 had no stage for.
 
 | Deterministic code | Model judgment |
 |---|---|
@@ -429,6 +431,10 @@ Unchanged from v1.
 | Netting supplied equipment from requirements | Buy-before vs. buy-en-route vs. rent reasoning |
 | Reading and writing trip state | Leftover items L4 can't match cleanly |
 | Batching independent calls | |
+| **L6 — which stages a named topic reaches** | **L6 — which topics a correction changed** |
+| **L6 — which keys may be dropped, by lifecycle** | |
+
+The L6 rows are the split §8a gets wrong if it is read quickly: the model classifies the correction, code computes the reach. Both halves are in `src/l6/invalidate.ts`, and neither is in the prompt.
 
 Arithmetic and matching stay in code because they must be right every time. Judgment goes to the model because that's where it adds something code can't.
 

@@ -23,6 +23,9 @@ import type { ProfileEntry } from '../src/types.js';
 import { deferAllAsker, terminalAsker } from '../src/asker.js';
 import { runL6 } from '../src/stages/l6.js';
 import { makeReplanRunner } from '../src/l6/runner.js';
+import { RunRecorder } from '../src/telemetry.js';
+import { renderRuns } from '../src/runs-report.js';
+import { isLegKey, legsPrefix } from '../src/store/keys.js';
 
 /**
  * A terminal asker when there is a terminal. PACKING_ANSWER_ALL answers every
@@ -42,20 +45,30 @@ function interactiveAsker() {
 async function main(): Promise<void> {
   const tripId = process.argv[2];
   const l4Only = process.argv.includes('--l4-only');
+  // `--state <dir>` resumes a copy. With PACKING_ANSWER_ALL, L5 records its
+  // canned answers as QUESTION and DECISION keys, which must never land in a
+  // real trip.
+  const stateFlag = process.argv.indexOf('--state');
+  const stateDir = stateFlag === -1 ? 'state' : process.argv[stateFlag + 1];
 
-  if (!tripId) {
-    console.error('Usage: npm run resume <tripId> [--l4-only]');
+  if (!tripId || tripId.startsWith('--') || !stateDir) {
+    console.error('Usage: npm run resume <tripId> [--l4-only] [--state <dir>]');
     process.exitCode = 1;
     return;
   }
-  const file = join('state', `${tripId}.json`);
+  const file = join(stateDir, `${tripId}.json`);
   if (!existsSync(file)) {
     console.error(`No trip state at ${file}. Run the pipeline first.`);
     process.exitCode = 1;
     return;
   }
 
-  const store = new TripStore(tripId);
+  const store = new TripStore(tripId, stateDir);
+  const recorder = new RunRecorder({
+    tripId,
+    entrypoint: l4Only ? 'resume --l4-only' : 'resume',
+    store,
+  });
   const research = store.keys().filter((k) => k.includes('#RESEARCH#')).length;
   console.log(`resuming ${tripId}: ${store.keys().length} keys, ${research} research batches on disk`);
 
@@ -70,25 +83,41 @@ async function main(): Promise<void> {
     console.log(`\n[L3] skipped, reusing ${profile.length} stored entries`);
   } else {
     console.log('\n[L3] attire profile from research, net of supplied equipment');
-    profile = (await runL3(store, tripId)).output;
+    profile = (
+      await recorder.around(
+        'L3',
+        () => runL3(store, tripId),
+        (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
+      )
+    ).output;
     store.flush();
   }
 
   console.log('\n[L4] wardrobe join, deterministic');
-  const l4 = await runL4(store, tripId, profile!);
+  // No metrics: L4 runs no model. See the note in the orchestrator.
+  const l4 = await recorder.around(
+    'L4',
+    () => runL4(store, tripId, profile!),
+    (r) => ({ stubbed: r.stubbed }),
+  );
   store.flush();
 
   console.log('\n[L5] present and iterate');
-  const l5 = await runL5(store, tripId, profile!, l4.output, interactiveAsker());
+  const l5 = await recorder.around(
+    'L5',
+    () => runL5(store, tripId, profile!, l4.output, interactiveAsker()),
+    (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
+  );
   const stateFile = store.flush();
 
   console.log('\n[L6] re-plan: what did those answers invalidate?');
-  const l6 = await runL6(
-    store,
-    tripId,
-    l5.output.answers,
-    makeReplanRunner(store, tripId, profile!),
+  const l6 = await recorder.around(
+    'L6',
+    () => runL6(store, tripId, l5.output.answers, makeReplanRunner(store, tripId, profile!)),
+    (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
+  const legCount = store.keys(legsPrefix(tripId)).filter(isLegKey).length;
+  const record = recorder.finish(legCount);
   const stateFile2 = store.flush();
   for (const p of l6.output.passes) {
     console.log(`  re-ran ${p.stages.join(', ')} -- ${p.reasoning}`);
@@ -101,7 +130,10 @@ async function main(): Promise<void> {
 ${'-'.repeat(74)}
 ${l5.output.narrative}`);
   }
-  console.log(`\nstate: ${stateFile}`);
+  console.log(`
+state: ${stateFile}`);
+  // The run that just happened, as `npm run runs` would show it.
+  console.log(renderRuns([record]));
 }
 
 main().catch((err) => {

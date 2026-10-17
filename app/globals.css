@@ -1,0 +1,308 @@
+:root {
+  color-scheme: light dark;
+  --fg: #1c1c1a;
+  --muted: #6b6b66;
+  --bg: #fbfbf9;
+  --panel: #f1f1ec;
+  --line: #d9d9d2;
+  --accent: #1f5f8b;
+  --bad: #a3271f;
+  --good: #2c6e3f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e8e8e3;
+    --muted: #9c9c95;
+    --bg: #161615;
+    --panel: #20201e;
+    --line: #37372f;
+    --accent: #7fb8e0;
+    --bad: #ef8f86;
+    --good: #86c998;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+header.site {
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+header.site a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+main {
+  max-width: 54rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+h1 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+.lede {
+  margin-top: 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.error {
+  color: var(--bad);
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+textarea,
+input[type='text'] {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 400;
+}
+
+input[type='file'] {
+  display: block;
+  margin-top: 0.25rem;
+  font: inherit;
+  font-weight: 400;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.quiet,
+.options button {
+  background: transparent;
+  color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+
+.new-trip .row {
+  align-items: flex-start;
+}
+
+.new-trip .row label {
+  flex: 1 1 14rem;
+}
+
+.trips {
+  padding: 0;
+  list-style: none;
+}
+
+.trips li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.status {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.status-awaiting_answer,
+.status-running {
+  color: var(--accent);
+}
+
+.status-done {
+  color: var(--good);
+}
+
+.status-failed,
+.status-interrupted {
+  color: var(--bad);
+}
+
+.question {
+  margin: 1.5rem 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.question .finding {
+  margin-top: 0;
+}
+
+.question .ask {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.question .row {
+  margin-bottom: 0;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.options button {
+  font-weight: 400;
+  text-align: left;
+}
+
+.stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr auto;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.stage-id {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-todo {
+  color: var(--muted);
+}
+
+.stage-mark {
+  font-size: 0.9rem;
+}
+
+.stage-done .stage-mark {
+  color: var(--good);
+}
+
+.stage-running .stage-mark,
+.stage-waiting .stage-mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.stage-stopped .stage-mark {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.written {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  padding: 0.35rem 0.75rem 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.questions div {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.questions dt {
+  font-weight: 600;
+}
+
+.questions dd {
+  margin: 0.15rem 0 0;
+}
+
+/* renderPlan aligns its columns with spaces, so the plan stays monospaced and
+   scrolls sideways rather than wrapping. */
+.plan {
+  margin: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font: 13px/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.narrative {
+  white-space: pre-wrap;
+}

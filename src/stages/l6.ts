@@ -25,19 +25,23 @@
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { loadPrompt } from '../prompts.js';
+import { stageEnv } from './env.js';
+import { watchdog } from './watchdog.js';
 import {
   applyInvalidation,
   EFFECT_NOTES,
   effectsForTopic,
-  planInvalidation,
-  STAGES,
+  planInvalidation,
 } from '../l6/invalidate.js';
 import type { ReplanStage } from '../l6/invalidate.js';
 import { classify } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
 import type { StageResult } from '../types.js';
 
-const MODEL = 'claude-opus-5';
+// Sonnet, not Opus: on claude-opus-5 every L6 call was refused by the API
+// safeguards as [reasoning_extraction], a false positive. The other stages
+// stay on Opus.
+const MODEL = 'claude-sonnet-5';
 const MAX_TURNS = 20;
 const MAX_BUDGET_USD = 3;
 
@@ -99,6 +103,8 @@ export async function runL6(
     name: 'l6',
     version: '1.0.0',
     instructions: 'Decide what a correction invalidated and re-run only that.',
+    // Never deferred behind tool search. See the note on the l2 server.
+    alwaysLoad: true,
     tools: [
       tool(
         'classify_topic',
@@ -148,12 +154,6 @@ export async function runL6(
             .describe(
               'Research topics whose content changed, e.g. logistics:laundry, logistics:inclusions, conditions:temperature. What a topic touches decides which stages run: laundry changes how many, inclusions change what the day needs at all.',
             ),
-          stages: z
-            .array(z.enum(STAGES))
-            .default([])
-            .describe(
-              'Stages to force in addition to whatever the topics imply. Usually leave empty and let the topics decide. Only L3, L4 and L5: L1 is a new trip, and re-running research is a refresh, not a re-plan.',
-            ),
           invalidate_keys: z
             .array(z.string())
             .default([])
@@ -161,16 +161,21 @@ export async function runL6(
         },
         async (args) => {
           toolCalls++;
+          // No stage argument: naming a stage directly would be the reach
+          // leaking back into the model, which is the whole thing
+          // FINDING_EFFECTS exists to prevent. Topics in, stages computed.
           const plan = planInvalidation(
             store,
-            args.stages ?? [],
+            [],
             args.invalidate_keys ?? [],
             args.changed_topics ?? [],
           );
 
           if (plan.stages.length === 0) {
             return errorText(
-              'replan: nothing to re-run. Name at least one changed_topic, or a stage from L3, L4, L5. ' +
+              'replan: nothing to re-run. Name at least one changed_topic -- that is the only way to ' +
+                'select stages, because which stages a topic reaches is computed from the topic. ' +
+                'If nothing the traveller said changed a topic, do not call replan at all: say so and stop. ' +
                 'L1 is not re-runnable -- a change to the itinerary itself is a new trip -- and re-running ' +
                 'research is a refresh under a new as_of, which is not something a re-plan does.',
             );
@@ -225,18 +230,33 @@ export async function runL6(
     'be reused is the whole job.',
   ].join('\n');
 
+  // Liveness guard: an unsettled query() used to hang the stage and let the
+  // whole process exit 0 with nothing recorded. See watchdog.ts.
+  const dog = watchdog('L6');
   const run = query({
     prompt: task,
     options: {
       model: MODEL,
       systemPrompt: loadPrompt('L6'),
       mcpServers: { l6: server },
+      // The surface. `allowedTools` is a PERMISSION allowlist -- the SDK says so:
+      // "To restrict which tools are available, use the `tools` option instead."
+      // Under permissionMode 'bypassPermissions' it auto-allows what is already
+      // auto-allowed, so on its own it restricted nothing: the stages were
+      // running on the full claude_code preset. `tools` is the lane.
+      // L6 re-invokes stage entrypoints through replan. It never spawns.
+      tools: [],
       allowedTools: [
         'mcp__l6__read_state_summary',
         'mcp__l6__classify_topic',
         'mcp__l6__replan',
       ],
       settingSources: [],
+      // Only the server above: no claude.ai connectors. See the note in l2.ts.
+      strictMcpConfig: true,
+      // Hygiene: no parent session's socket, token or id. See env.ts.
+      env: stageEnv(),
+      abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
       maxBudgetUsd: MAX_BUDGET_USD,
@@ -245,12 +265,25 @@ export async function runL6(
 
   let costUsd = 0;
   let narrative = '';
-  for await (const message of run) {
-    if (message.type === 'result') {
-      costUsd = message.total_cost_usd ?? 0;
-      narrative = 'result' in message ? String(message.result ?? '') : '';
+  let turns = 0;
+  let apiMs = 0;
+  try {
+    for await (const message of run) {
+      // Proof of life. Silence, not elapsed time, is what the guard measures.
+      dog.tick();
+      if (message.type === 'result') {
+        costUsd = message.total_cost_usd ?? 0;
+        turns = message.num_turns ?? 0;
+        apiMs = message.duration_api_ms ?? 0;
+        narrative = 'result' in message ? String(message.result ?? '') : '';
+      }
     }
+  } finally {
+    // Always: the timer is unref'd, but a live one still fires into a
+    // finished stage and aborts a controller nobody is listening to.
+    dog.stop();
   }
+  if (dog.wedged) throw dog.wedged;
 
   if (toolCalls === 0 && costUsd === 0) {
     throw new Error(
@@ -266,5 +299,11 @@ export async function runL6(
       (passes.length > 0 ? `: ${passes.map((p) => p.stages.join('+')).join(' then ')}` : ''),
   );
 
-  return { stage: 'L6', stubbed: false, keysWritten: [], output: { passes, stopped } };
+  return {
+    stage: 'L6',
+    stubbed: false,
+    keysWritten: [],
+    output: { passes, stopped },
+    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs },
+  };
 }

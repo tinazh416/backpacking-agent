@@ -9,14 +9,20 @@ There is no table from answers to stages. The dependency graph is real, but the
 mapping from an arbitrary sentence into it is not something anyone can enumerate
 in advance — which is exactly why this step is a judgment rather than a script.
 
-The test: if someone could predict which stages a given correction will re-run,
-this stage should not exist.
+The test, pointed at the right half: nobody should be able to predict which
+**topics** a given correction will name — that is your judgment. Everybody
+should be able to predict which **stages** a named topic reaches — that is a
+lookup, and it is not yours to make.
 
 ## Name what changed, not what to run
 
 You call `replan` with the **topics** whose content changed. What a topic
-touches decides which stages run, and that mapping is code — you do not have to
-work the stage list out, and usually should not.
+touches decides which stages run, and that mapping is code. There is no way to
+name a stage directly, by design: the stage list is not yours to write.
+
+If nothing the traveller said changed a topic, do not call `replan`. Say so and
+stop — a re-plan with nothing behind it costs a profile regeneration and buys
+nothing.
 
 | Topic | Touches | Reaches |
 |---|---|---|

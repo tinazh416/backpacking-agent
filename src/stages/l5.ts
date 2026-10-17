@@ -16,8 +16,10 @@
 
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { askUserSchema, decisionSchema, openStatementSchema } from '../schemas.js';
+import { askUserToolShape, decisionToolShape, openStatementToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
+import { stageEnv } from './env.js';
+import { watchdog } from './watchdog.js';
 import { askUser, recordDecision, recordOpenStatement } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
 import { questionKey, tripPrefix } from '../store/keys.js';
@@ -91,6 +93,8 @@ export async function runL5(
     name: 'l5',
     version: '1.0.0',
     instructions: 'Iterate on a finished plan with the person travelling. One question at a time.',
+    // Never deferred behind tool search. See the note on the l2 server.
+    alwaysLoad: true,
     tools: [
       tool(
         'read_plan',
@@ -132,7 +136,7 @@ export async function runL5(
       tool(
         'ask_user',
         `Put ONE question to the traveller. Lead with the finding, then the question, then what the answer changes. Budget: ${QUESTION_BUDGET} questions for this session.`,
-        askUserSchema.shape,
+        askUserToolShape,
         async (args) => {
           toolCalls++;
           const id = (args as { question_id: string }).question_id;
@@ -142,7 +146,15 @@ export async function runL5(
               `ask_user: the question budget of ${QUESTION_BUDGET} is spent. Say what is still unresolved and leave it with the traveller rather than asking again.`,
             );
           }
-          const r = await askUser(store, tripId, args, asker, 'L5');
+          // A person is slow on purpose. Suspend the liveness guard while they
+          // answer -- silence here is the one kind we can account for.
+          const resume = dog.pause();
+          let r;
+          try {
+            r = await askUser(store, tripId, args, asker, 'L5');
+          } finally {
+            resume();
+          }
           if (!r.ok) return errorText(r.error);
           keysWritten.push(...r.keysWritten);
           if (!already) questionsAsked++;
@@ -189,7 +201,7 @@ export async function runL5(
       tool(
         'record_open_statement',
         'Record something the traveller volunteered that maps to no decision target. It becomes an open question in the plan rather than being lost. Does not count against the question budget.',
-        openStatementSchema.shape,
+        openStatementToolShape,
         async (args) => {
           toolCalls++;
           const r = recordOpenStatement(store, tripId, args);
@@ -202,7 +214,7 @@ export async function runL5(
       tool(
         'record_decision',
         'Record something the traveller has decided, with their reasoning. A decision survives every later recomputation and is not re-litigated.',
-        decisionSchema.shape,
+        decisionToolShape,
         async (args) => {
           toolCalls++;
           const knownItemIds = new Set(loadWardrobe().map((i) => i.item_id));
@@ -241,12 +253,22 @@ export async function runL5(
     .filter(Boolean)
     .join('\n');
 
+  // Liveness guard: an unsettled query() used to hang the stage and let the
+  // whole process exit 0 with nothing recorded. See watchdog.ts.
+  const dog = watchdog('L5');
   const run = query({
     prompt: task,
     options: {
       model: MODEL,
       systemPrompt: loadPrompt('L5'),
       mcpServers: { l5: server },
+      // The surface. `allowedTools` is a PERMISSION allowlist -- the SDK says so:
+      // "To restrict which tools are available, use the `tools` option instead."
+      // Under permissionMode 'bypassPermissions' it auto-allows what is already
+      // auto-allowed, so on its own it restricted nothing: the stages were
+      // running on the full claude_code preset. `tools` is the lane.
+      // L5 may spawn, but through its own tools, not the built-in Task.
+      tools: [],
       allowedTools: [
         'mcp__l5__read_plan',
         'mcp__l5__read_wardrobe',
@@ -256,6 +278,11 @@ export async function runL5(
         'mcp__l5__record_decision',
       ],
       settingSources: [],
+      // Only the server above: no claude.ai connectors. See the note in l2.ts.
+      strictMcpConfig: true,
+      // Hygiene: no parent session's socket, token or id. See env.ts.
+      env: stageEnv(),
+      abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
       maxBudgetUsd: MAX_BUDGET_USD,
@@ -265,13 +292,26 @@ export async function runL5(
   let costUsd = 0;
   let narrative = '';
   let subtype = '';
-  for await (const message of run) {
-    if (message.type === 'result') {
-      subtype = message.subtype;
-      costUsd = message.total_cost_usd ?? 0;
-      narrative = 'result' in message ? String(message.result ?? '') : '';
+  let turns = 0;
+  let apiMs = 0;
+  try {
+    for await (const message of run) {
+      // Proof of life. Silence, not elapsed time, is what the guard measures.
+      dog.tick();
+      if (message.type === 'result') {
+        subtype = message.subtype;
+        costUsd = message.total_cost_usd ?? 0;
+        turns = message.num_turns ?? 0;
+        apiMs = message.duration_api_ms ?? 0;
+        narrative = 'result' in message ? String(message.result ?? '') : '';
+      }
     }
+  } finally {
+    // Always: the timer is unref'd, but a live one still fires into a
+    // finished stage and aborts a controller nobody is listening to.
+    dog.stop();
   }
+  if (dog.wedged) throw dog.wedged;
 
   if (toolCalls === 0 && costUsd === 0) {
     throw new Error(
@@ -298,5 +338,6 @@ export async function runL5(
     stubbed: false,
     keysWritten,
     output: { report, narrative, questionsAsked, openStatements, decisions, answers },
+    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs },
   };
 }

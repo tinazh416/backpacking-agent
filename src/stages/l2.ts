@@ -16,16 +16,25 @@
  */
 
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
-import { researchBatchSchema } from '../schemas.js';
+import { researchBatchToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
+import { stageEnv } from './env.js';
+import { watchdog } from './watchdog.js';
 import { writeResearch } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legKey, legsPrefix, metaKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
-import type { Day, Leg, StageResult, Trip } from '../types.js';
+import type { CallTelemetry, Day, Leg, StageResult, Trip } from '../types.js';
 import { describeLimits, runPool } from '../l2/pool.js';
 import type { PoolLimits } from '../l2/pool.js';
 
-const MODEL = 'claude-opus-5';
+/**
+ * Overridable so a cheaper model can be measured against the recorded
+ * baseline rather than argued about. The default is unchanged; set
+ * PACKING_L2_MODEL to compare. Research has to carry a per-day confidence
+ * (spec 13), so a model that returns findings without one fails the stage
+ * regardless of how fast it was.
+ */
+const MODEL = process.env.PACKING_L2_MODEL ?? 'claude-opus-5';
 const MAX_TURNS_PER_CALL = 24;
 
 /** Set before anything runs, and logged at the top of the fan-out. */
@@ -123,6 +132,13 @@ interface LegResult {
   findings: number;
   resolvedLaundry?: string;
   rejections: string[];
+  /** Recorded per call, because a six-leg trip is twelve calls and the leg is
+   *  where they differ. A stage total would hide the one that recorded nothing. */
+  costUsd: number;
+  turns: number;
+  durationMs: number;
+  apiMs: number;
+  webCalls: number;
 }
 
 async function researchOneLeg(
@@ -134,6 +150,7 @@ async function researchOneLeg(
   today: string,
   budgetUsd: number,
 ): Promise<{ value: LegResult; costUsd: number }> {
+  const startedMs = Date.now();
   const days = daysOf(store, tripId, leg.leg_id);
   let batches = 0;
   let findings = 0;
@@ -144,11 +161,15 @@ async function researchOneLeg(
     name: 'l2',
     version: '1.0.0',
     instructions: `Research for leg ${leg.leg_id} only. Findings go through write_research, never into your reply.`,
+    // Never deferred behind tool search. `tools` below leaves ToolSearch out,
+    // so a deferred tool would be unreachable. Defensive: the missing-tool
+    // failure itself was a shape Zod could not convert -- see lenient().
+    alwaysLoad: true,
     tools: [
       tool(
         'write_research',
         'Record a batch of findings for this leg. Use a short distinct topic slug per call so batches do not collide. Every finding carries source, as_of and a per-day confidence.',
-        researchBatchSchema.shape,
+        researchBatchToolShape,
         async (args) => {
           const r = writeResearch(store, tripId, args);
           if (!r.ok) {
@@ -167,6 +188,9 @@ async function researchOneLeg(
     ],
   });
 
+  // Liveness guard: an unsettled query() used to hang the stage and let the
+  // whole process exit 0 with nothing recorded. See watchdog.ts.
+  const dog = watchdog(`${branch} ${leg.leg_id}`);
   const run = query({
     prompt:
       branch === 'L2.0'
@@ -178,8 +202,24 @@ async function researchOneLeg(
       mcpServers: { l2: server },
       // The lane. Web tools to look things up, one tool to record them, and
       // deliberately no Task -- that is what makes spawn depth 0.
+      // The surface. `allowedTools` is a PERMISSION allowlist -- the SDK says so:
+      // "To restrict which tools are available, use the `tools` option instead."
+      // Under permissionMode 'bypassPermissions' it auto-allows what is already
+      // auto-allowed, so on its own it restricted nothing: the stages were
+      // running on the full claude_code preset. `tools` is the lane.
+      // Research needs the web and nothing else. No Bash, no Read, and no Task --
+      // the absence of Task is what "spawn depth 0" means, and it only became true
+      // when the surface was declared here rather than in allowedTools.
+      tools: ['WebSearch', 'WebFetch'],
       allowedTools: ['WebSearch', 'WebFetch', 'mcp__l2__write_research'],
       settingSources: [],
+      // settingSources does not reach account-level MCP. Without this, the
+      // claude.ai connectors (Google Drive, share_file included) sat in every
+      // stage's lane, callable under bypassPermissions. Only the server above.
+      strictMcpConfig: true,
+      // Hygiene: no parent session's socket, token or id. See env.ts.
+      env: stageEnv(),
+      abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS_PER_CALL,
       maxBudgetUsd: Math.min(LIMITS.perCallBudgetUsd, budgetUsd),
@@ -189,13 +229,42 @@ async function researchOneLeg(
   let costUsd = 0;
   let subtype = '';
   let resultText = '';
-  for await (const message of run) {
-    if (message.type === 'result') {
-      subtype = message.subtype;
-      costUsd = message.total_cost_usd ?? 0;
-      resultText = 'result' in message ? String(message.result ?? '') : '';
+  let turns = 0;
+  let apiMs = 0;
+  let webCalls = 0;
+  try {
+    for await (const message of run) {
+      // Proof of life. Silence, not elapsed time, is what the guard measures.
+      dog.tick();
+      // Every WebSearch/WebFetch the model issues. duration_api_ms cannot stand
+      // in for this: measured on one Chamonix call it came back at 192.3s
+      // against 176.0s of wall clock, so it sums overlapping requests rather
+      // than describing a share of the call.
+      if (message.type === 'assistant') {
+        for (const block of message.message.content) {
+          if (
+            block.type === 'tool_use' &&
+            (block.name === 'WebSearch' || block.name === 'WebFetch')
+          ) {
+            webCalls++;
+          }
+        }
+      }
+      if (message.type === 'result') {
+        subtype = message.subtype;
+        costUsd = message.total_cost_usd ?? 0;
+        turns = message.num_turns ?? 0;
+        apiMs = message.duration_api_ms ?? 0;
+        resultText = 'result' in message ? String(message.result ?? '') : '';
+      }
     }
+  } finally {
+    // Always: the timer is unref'd, but a live one still fires into a
+    // finished stage and aborts a controller nobody is listening to.
+    dog.stop();
   }
+  if (dog.wedged) throw dog.wedged;
+  const durationMs = Date.now() - startedMs;
 
   if (batches === 0 && costUsd === 0) {
     throw new Error(
@@ -210,9 +279,48 @@ async function researchOneLeg(
   }
 
   return {
-    value: { legId: leg.leg_id, branch, batches, findings, resolvedLaundry, rejections },
+    value: {
+      legId: leg.leg_id,
+      branch,
+      batches,
+      findings,
+      resolvedLaundry,
+      rejections,
+      costUsd,
+      turns,
+      durationMs,
+      apiMs,
+      webCalls,
+    },
     costUsd,
   };
+}
+
+/**
+ * One leg, one branch, no pool. For checking the lane is intact before paying
+ * for twelve calls — `npm run l2-leg <tripId> <legId> [L2.0|L2.1]`.
+ *
+ * It goes through `researchOneLeg`, so what it proves is what the fan-out does.
+ * A copy of the task that set up its own query() would prove nothing.
+ */
+export async function runL2Leg(
+  store: TripStore,
+  tripId: string,
+  legId: string,
+  branch: Branch,
+): Promise<{ value: LegResult; costUsd: number }> {
+  const trip = store.get<Trip>(metaKey(tripId));
+  if (!trip) throw new Error('L2: no trip in state. L1 must run first.');
+  const leg = readLegs(store, tripId).find((l) => l.leg_id === legId);
+  if (!leg) {
+    throw new Error(
+      `L2: no leg "${legId}" in ${tripId}. Legs are: ${readLegs(store, tripId)
+        .map((l) => l.leg_id)
+        .join(', ')}`,
+    );
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  return researchOneLeg(store, tripId, trip, leg, branch, today, LIMITS.perCallBudgetUsd);
 }
 
 export async function runL2(
@@ -235,6 +343,9 @@ export async function runL2(
   console.log(describeLimits(LIMITS, jobs.length));
 
   const failures: string[] = [];
+  // A row per job, so a call that threw is still a row. Dropping it would make
+  // a run that failed four calls look like a run that only ever issued eight.
+  const failedCalls = new Map<number, string>();
   const outcome = await runPool(
     jobs.map(
       (j) => (budgetLeft: number) =>
@@ -246,6 +357,7 @@ export async function runL2(
       const j = jobs[index]!;
       const message = error instanceof Error ? error.message : String(error);
       failures.push(`${j.branch} ${j.leg.leg_id}: ${message}`);
+      failedCalls.set(index, message);
       console.error(`  [${j.branch}] ${j.leg.leg_id} failed: ${message.slice(0, 160)}`);
     },
   );
@@ -257,6 +369,29 @@ export async function runL2(
   }
 
   const done = outcome.results.filter((r): r is LegResult => r !== undefined);
+
+  // Every job becomes a row, in the order they were issued.
+  const callRows: CallTelemetry[] = jobs.map((j, index) => {
+    const result = outcome.results[index];
+    const failed = failedCalls.get(index);
+    return {
+      leg_id: j.leg.leg_id,
+      branch: j.branch,
+      duration_ms: result?.durationMs ?? 0,
+      api_duration_ms: result?.apiMs ?? 0,
+      web_calls: result?.webCalls ?? 0,
+      cost_usd: result?.costUsd ?? 0,
+      turns: result?.turns ?? 0,
+      max_turns: MAX_TURNS_PER_CALL,
+      findings: result?.findings ?? 0,
+      batches: result?.batches ?? 0,
+      batches_rejected: result?.rejections.length ?? 0,
+      // The pool does not retry, so this is 1 everywhere. See CallTelemetry.
+      attempts: 1,
+      ...(failed === undefined ? {} : { failed: failed.slice(0, 200) }),
+    };
+  });
+
   const summarise = (b: Branch): StageResult<LegResult[]> => {
     const rows = done.filter((r) => r.branch === b);
     return {
@@ -264,6 +399,7 @@ export async function runL2(
       stubbed: false,
       keysWritten: rows.flatMap((r) => Array.from({ length: r.batches }, () => `${r.legId}:${b}`)),
       output: rows,
+      calls: callRows.filter((c) => c.branch === b),
     };
   };
 

@@ -6,7 +6,12 @@
     "interactive": "tsx --env-file-if-exists=.env scripts/run-interactive.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "resume": "tsx --env-file-if-exists=.env scripts/resume.ts"
+    "resume": "tsx --env-file-if-exists=.env scripts/resume.ts",
+    "runs": "tsx scripts/runs.ts",
+    "l2-leg": "tsx --env-file-if-exists=.env scripts/l2-leg.ts",
+    "web": "next dev --webpack --hostname 127.0.0.1",
+    "web:build": "next build --webpack",
+    "web:start": "next start --hostname 127.0.0.1"
   },
   "repository": {
     "type": "git",
@@ -22,10 +27,15 @@
   "homepage": "https://github.com/tinazh416/backpacking-agent#readme",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.265",
+    "next": "^16.4.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2",
     "vitest": "^5.0.0"

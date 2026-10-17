@@ -71,11 +71,35 @@ persisted after every stage, so a rerun does not re-pay for research:
     npm run resume <tripId>              # L3 → L4 → L5 → L6 off stored research
     npm run resume <tripId> --l4-only    # just the arithmetic and the conversation
 
-    npm test          # 117 tests
+    npm test          # 160 tests
     npm run typecheck
 
 A full run on the France fixture costs roughly $20, most of it L2's twelve
 research calls. `npm run resume` is a couple of dollars.
+
+### In a browser
+
+    npm run web       # http://127.0.0.1:3000
+
+Paste or upload a trip description, start a run, answer L1's and L5's questions
+on the page, and read the plan. It is the same pipeline: the run is a background
+job in the server process, keyed by trip id, with a web `Asker` in place of the
+terminal one. The stages do not know the difference.
+
+The page polls trip state and holds nothing itself, so a refresh mid-run, or
+opening the trip in another tab, shows the same stage and the same pending
+question. The plan is `renderPlan`'s text, unchanged — what the browser shows,
+what the CLI prints and what L5 reads are one string.
+
+What it does not survive is the server stopping. The run is in that process, so
+it stops too, and the page says "interrupted" rather than showing a spinner.
+The itinerary and research already written are kept, and `npm run resume` picks
+up from them.
+
+No auth, no settings, one user. It binds to 127.0.0.1 because anyone who can
+reach it can start a run, and a run spends money. It runs under webpack
+(`--webpack`), not Turbopack: the pipeline imports `./x.js` for `./x.ts`, and
+only webpack can be told to resolve that.
 
 ## File layout
 
@@ -105,10 +129,17 @@ research calls. `npm run resume` is a couple of dollars.
           runner.ts       the callback L6 re-runs stages through
       prompts/            l1-extract, l2-attire, l2-logistics, l3-profile,
                           l5-iterate, l6-replan
+      web/
+        asker.ts          the Asker for a browser: pending in state, resolved on post
+        run-state.ts      the RUN record — stage, status, pending question
+        jobs.ts           runs keyed by trip id, and the view the page polls
+    app/                  the Next.js app: start a run, answer, read the plan
+      api/trips/          start and list; per trip, the polled view and the answer
     scripts/
       run-interactive.ts  the pipeline, end to end
       resume.ts           the refresh path: L3–L6 off stored research
-    tests/                laundry, sizing, invalidate, inventory, contingency
+    tests/                laundry, sizing, invalidate, inventory, contingency,
+                          web-run
     specs/
       spec-v1.1.md        the spec
       spec-v2.md          deferred scope

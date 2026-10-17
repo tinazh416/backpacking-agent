@@ -605,6 +605,114 @@ gap has no `Item` record to read. Each slot therefore carries a
 `typically_rentable` default, which L2.1 research overrides per leg.
 `owned` and `consumable` are still absent from the fixture and still optional.
 
+## The L1 deadlock, and the three things that made it one
+
+An interactive run on the France fixture ended with `L1 finished without a
+successful write_itinerary call`. The model's own postmortem in the transcript
+was wrong — it concluded its first call had created a trip record before
+rejecting the legs — so the chain is worth writing down.
+
+L1 asked its questions, got all three answered, then sent `write_itinerary` with
+an empty `legs` array. Four calls later it stopped, correctly, because nothing
+it could send would be accepted. Three separate defects, each survivable alone:
+
+**The MCP layer rejected the payload, not the handler.** `tool()` validates tool
+input against the declared shape *before* the handler runs, and its rejection is
+a raw Zod dump. Measured on the real boundary: **76,452 characters** for one
+empty `legs` array, against 140 from `parseOr`. None of `compactIssue`'s
+collapsing applies — that code only ever ran on payloads the MCP layer let
+through, which for a bad enum is none of them. The convention in CLAUDE.md says
+the error text *is* the repair instruction; on this path there was no repair
+instruction, just schema internals.
+
+The fix is `lenient()` in `schemas.ts`: `.catch()` makes a schema unable to
+fail, so the raw value passes through to the handler. The generated JSON Schema
+is unchanged — same enums, same `minItems`, same item shapes — so the model sees
+the identical contract. Only the rejecting authority moves. Every stage's tool
+now declares a `*ToolShape` instead of a `*Schema.shape`.
+
+**The write-once message told the model to do the one thing it cannot.** State
+from an earlier successful run was still on disk, so the second call was
+rejected with "A change to the itinerary itself is a new trip. Use a different
+trip_id." L1 cannot: the caller fixes the trip_id, `readBack` reads under the
+caller's id, and `ask_user` writes under it too. The model followed the advice
+anyway — it was the only instruction on offer — and wrote under
+`trip-learn-french-and-ski-v2`.
+
+**The trip_id was read off the payload.** So the fork was accepted, and the
+elicitation check then looked for answers under `-v2`, where there were none.
+The model re-asked all three; `ask_user`, keyed on the *caller's* id, found them
+already answered and returned them without writing anything under `-v2`. Write,
+reject, ask, no-op, write. No exit.
+
+`write_itinerary` now takes the caller's `tripId` and refuses a payload that
+disagrees, naming the value to use. The write-once and deferred-elicitation
+rejections now say to stop calling rather than to try again — a rejection that
+cannot be repaired has to say so, or it is an instruction to loop.
+
+And `runL1` checks for an existing itinerary *before* the query: re-running a
+fixture now returns what is on disk in 7ms instead of spending a conversation,
+the traveller's time on questions already answered, and a few dollars to reach a
+rejection no payload can clear.
+
+One related hole, closed at the same time: the three required elicitations are
+now forced non-deferrable in the handler, whatever the model marks them. A
+deferred required question is never re-asked and `write_itinerary` refuses the
+itinerary without it, so accepting the deferral wedges the stage several calls
+later, at a rejection nothing can repair.
+
+`tests/write-itinerary.test.ts` covers all of it — twelve tests, mostly on the
+message text, because that is the part that was load-bearing and wrong.
+
+## The tool that was never there
+
+The L2 fan-out on the France fixture ended with `leg-1-chamonix` L2.1 reporting
+"success" and recording nothing: `mcp__l2__write_research` was "not attached to
+this session". The first diagnosis blamed the environment. A run launched from
+inside Claude Code handed each stage the parent session's variables, and those
+were said to have hidden the tool behind the parent's deferred-tool registry.
+`env.ts` was written to strip them, with a claim that the L2.0 calls "invoked it
+blind and it worked".
+
+The transcripts say otherwise. Every `write_research` call in them, L2.0
+included, came back `No such tool available`, and not one was ever accepted.
+The one call made *after* the environment fix went the same way.
+
+Probing `query()` directly, and reading the `init` message before any model
+turn, settled it:
+
+- A trivial tool registers and can be called under every combination tried:
+  `tools` as the preset, `[]` or `['WebSearch','WebFetch']`, environment
+  inherited or stripped, `alwaysLoad` on or off, Haiku or Opus, four calls at
+  once. None of the variables the first diagnosis blamed made any difference.
+- The same server with the real `researchBatchToolShape` connects and lists
+  **zero tools**. With `researchBatchSchema.shape` it lists `write_research`.
+- All six `*ToolShape` exports fail identically: `z.toJSONSchema` throws
+  "Dynamic catch values are not supported in JSON Schema".
+
+The cause is one line in `lenient()`, which came in with the L1 deadlock fix
+above. To find a JSON Schema default, Zod calls the catch function with no
+argument. `({ value }) => value` destructures `undefined` and throws, so the
+schema is unrepresentable, and the SDK's MCP server swallows that and lists
+nothing. So since that fix, L1, L2, L3, L5 and L6 have all run without their
+tools. The L1 fix was only ever tested through the handlers, never through the
+MCP boundary.
+
+The fix is `(ctx) => ctx?.value`. Zod resolves `required` past a catch in both
+`io` modes, so the declared JSON Schema is now exactly the strict one's, which
+is what the L1 note above claimed all along. `tests/tool-shapes.test.ts` finds
+every `*ToolShape` by name and asserts that.
+
+Two lane findings came out of the same probes. `settingSources: []` does not
+stop account-level MCP, so the claude.ai Google Drive connector (`create_file`,
+`share_file`) was attached to every stage and callable under
+`bypassPermissions`. `strictMcpConfig: true` removes it: Haiku probe went from 14
+tools to 3. And every stage server now sets `alwaysLoad`, because `tools`
+leaves ToolSearch out and a deferred tool would be unreachable. That is
+defensive, not the fix.
+
+`env.ts` stays as hygiene, with its comment corrected.
+
 ## Smaller findings
 
 - **The 20-day laundry-free run is not reproducible from L1 alone.** CLAUDE.md
@@ -638,6 +746,127 @@ reproducible run, supply answers by question_id:
 Anything not scripted is deferred rather than blocking on a prompt nobody can
 answer. That bug — readline waiting forever on a non-TTY — is what killed the
 first two attempted runs.
+
+
+## Parked: test claude-opus-5-5 on L2
+
+Blocked on tooling, not on the model:
+
+    400 Claude Code 2.1.265 does not support this model;
+        version 2.1.280 or newer is required.
+
+The installed SDK is `@anthropic-ai/claude-agent-sdk` 0.3.265, which bundles
+CLI 2.1.265; 0.3.302 is published. `claude-sonnet-5-5` runs fine on 2.1.265, so
+the gate is specific to opus-5-5.
+
+Worth doing because opus-5-5 is the current Opus at $4/$20 per MTok against
+opus-5's $5/$25 — cheaper in the same family, which is a different proposition
+from the sonnet test, where the saving came out of the findings.
+
+**Do it in this order, or the measurement is worthless.** The opus-5 baseline
+below was taken on 2.1.265. Bumping the SDK changes the harness under all six
+stages at once, so testing opus-5-5 on a newer CLI would confound the model
+change with 37 versions of harness change:
+
+1. `npm i @anthropic-ai/claude-agent-sdk@latest`, note the version
+2. Re-baseline opus-5 on one L2.1 leg — the same leg, `L1-chamonix-french-work`
+3. Then test opus-5-5 on that leg
+4. Compare against step 2, never against the 2.1.265 numbers
+
+`PACKING_L2_MODEL` and `PACKING_L1_MODEL` already exist for exactly this; both
+default to `claude-opus-5` and nothing about the defaults changed.
+
+### The opus-5 baseline, 2.1.265, L2.1 on L1-chamonix-french-work
+
+| | opus-5 | sonnet-5-5 |
+|---|---|---|
+| wall | 176.0s | 46.5s |
+| cost | $0.6386 | $0.3595 |
+| turns | 14/24 | 10/24 |
+| batches | 3 | 3 |
+| findings | **10** | **3** |
+| laundry resolved | occasional | occasional |
+
+Sonnet was 3.8x faster and 44% cheaper and is **not adopted**. Both carry
+per-day confidence so spec §13 passes on the letter, but sonnet dropped the
+part the rules depend on: it did not flag in-unit laundry as UNCONFIRMED, it
+volunteered no caveat cutting against its own "well-stocked" framing, and it
+named no shop. `laundry_access: "possible"` sizes as `none` precisely so an
+unconfirmed machine cannot produce short kit — opus wrote the caveat that
+protects that, sonnet wrote the reassurance that does not.
+
+### What the baseline also settled
+
+- **L2 does not hit `MAX_TURNS_PER_CALL`** (14/24, 10/24). The cap is not the
+  constraint and raising it buys nothing.
+- **Per-turn generation is the constraint, not search latency.** 12.6s/turn on
+  opus against 4.7s/turn on sonnet, same leg and same searches to make. Search
+  is an external cost that does not care which model asked; if waiting
+  dominated, the two would be close.
+- **`duration_api_ms` cannot be used to separate thinking from waiting.** It
+  measured 192.3s against 176.0s of wall clock on that call, because it sums
+  overlapping model requests. Subtracting it from wall time gives a negative
+  wait. The telemetry counts WebSearch/WebFetch invocations directly instead.
+
+
+## The spec was wrong about L6, and said so two paragraphs later
+
+§8a described L6 as choosing which stages to re-run:
+
+> 3. **Decide** — choose the minimum set of stages to re-run.
+>
+> **The model owns step 3.** No table maps user responses to stage sets.
+
+That is not what was built, and the contradiction was inside the same section.
+The next heading, *What a change reaches*, opens with "L6 names **what
+changed**, not which stages to run" and then prints the table — `demand`,
+`netting`, `quantities`, `sourcing` — which is `TOPIC_EFFECTS` and
+`EFFECT_STAGES` in `src/l6/invalidate.ts`. So §8a asserted there was no table
+immediately above the table.
+
+The code has never done what step 3 said. `replan` takes `changed_topics` from
+the model; `stagesForTopics` maps them through `effectsForTopic`, and
+`withDownstream` adds the rest. The model's judgment is classification. The
+reach is a lookup.
+
+**This was the spec being wrong, not out of date.** The two paragraphs were
+written at the same time and disagreed on arrival — there was never a version
+of the system that matched step 3. Worth recording because the two failures
+have different fixes: out of date means the spec lagged a change, and you
+update it; wrong means the design was stated two ways and only one was ever
+real, and you have to work out which before you can write anything down.
+
+Which one was real is not a coin toss. Step 3 is the more attractive sentence —
+a model deciding the minimum work is a better story than a model naming topics
+and a lookup table doing the rest. It is also the version that already failed
+once in this repo: treating a whole research branch as one blast radius churned
+862 profile entries into 599 for $3.17 while L6 reasoned, correctly, that the
+profile did not need regenerating. The fix was to make reach a property of the
+finding and compute it. Step 3 described the thing that had already been
+measured as wrong.
+
+### What changed
+
+- §8a steps 2-4 rewritten: the model names topics, code maps them to stages.
+- "The model owns step 3" → "The model owns step 2, not step 3", with the L2
+  predictability test pointed at the right step: you should not be able to
+  predict which *topics* a correction names, and you should absolutely be able
+  to predict which *stages* a named topic reaches. If the second is
+  unpredictable, the reach has leaked back into the model.
+- The `stages` argument on `replan` is now described as the escape hatch it is,
+  because the tool already says "usually leave empty and let the topics decide"
+  and the spec did not mention it at all.
+- §11's model-vs-code table said "Unchanged from v1" and listed no L6 row, in
+  the one table whose subject is exactly this split. Added both halves.
+
+### The rule this produced
+
+`CLAUDE.md` now has a **The spec** section: a build that changes described
+behaviour updates the spec in the same commit; a spec that was wrong rather
+than stale gets said here; and the spec is not a historical record, because a
+section describing something we did not build is worse than no section — it
+will be believed. The abandoned intent belongs in this file, which is read as
+history. §8a is the case that earned the rule.
 
 ## Next
 

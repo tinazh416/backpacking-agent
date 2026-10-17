@@ -570,6 +570,41 @@ export interface Question {
 }
 
 // ---------------------------------------------------------------------------
+// Run bookkeeping. Written by whoever is driving the pipeline, never by a stage.
+// ---------------------------------------------------------------------------
+
+export type RunStage = 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6';
+
+/** A question put to the traveller that nobody has answered yet. */
+export interface PendingQuestion {
+  question_id: string;
+  question: string;
+  finding: string;
+  what_it_changes: string;
+  options?: string[];
+  deferrable: boolean;
+  asked_at: string;
+}
+
+/**
+ * Where a web-driven run has got to. It is in trip state so that a browser
+ * polling the state sees it, and a refresh mid-run loses nothing.
+ *
+ * Not a planning input. No stage reads it, and it says nothing about the trip.
+ */
+export interface RunState {
+  status: 'running' | 'awaiting_answer' | 'done' | 'failed';
+  /** The stage in progress. Null before L1 starts and once the run has ended. */
+  stage: RunStage | null;
+  pending: PendingQuestion | null;
+  started_at: string;
+  updated_at: string;
+  error?: string;
+  /** What L5 said at the end, in its own words. */
+  narrative?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Stage outputs.
 // ---------------------------------------------------------------------------
 
@@ -610,4 +645,136 @@ export interface StageResult<T> {
   stubbed: boolean;
   keysWritten: string[];
   output: T;
+  /**
+   * What the stage cost and how hard it worked. Absent on a stage that makes
+   * no model call — L4 is deterministic, and recording a zero for it would
+   * make it indistinguishable from a stage that failed to do anything.
+   */
+  telemetry?: StageMetrics;
+  /**
+   * One row per model call, for a stage that makes more than one. Only L2
+   * does. A stage total would average away the single leg that spent two
+   * dollars and recorded nothing.
+   */
+  calls?: CallTelemetry[];
+}
+
+// ---------------------------------------------------------------------------
+// Telemetry. Recording only: what ran, how long, what it cost.
+//
+// Written by whoever drives the run, never by a stage — the same rule as
+// RunState. It says nothing about the trip, so no stage reads it, and L6 must
+// never be offered it as something to drop: a re-plan that erased the record
+// of what ran would destroy the only evidence of why the plan looks as it does.
+// ---------------------------------------------------------------------------
+
+/** What one stage's model call cost. Collected by the stage, recorded by the driver. */
+export interface StageMetrics {
+  cost_usd: number;
+  tool_calls: number;
+  /** Turns the call actually used. */
+  turns: number;
+  /**
+   * The cap it was running against. The pair is the point: 23 of 24 is a stage
+   * about to start failing, and 23 on its own is just a number.
+   */
+  max_turns: number;
+  /** Model-reported wall time for the call, inside the stage's own duration. */
+  api_duration_ms?: number;
+}
+
+/** One L2 call: a single leg on a single branch. */
+export interface CallTelemetry {
+  leg_id: string;
+  branch: string;
+  duration_ms: number;
+  /**
+   * Summed model-request time. NOT a share of duration_ms -- measured at
+   * 192.3s against 176.0s of wall clock on one call, because it adds up
+   * overlapping requests. Use web_calls to ask how much of a call was search.
+   */
+  api_duration_ms: number;
+  /** WebSearch and WebFetch invocations. What research actually spends turns on. */
+  web_calls: number;
+  cost_usd: number;
+  turns: number;
+  max_turns: number;
+  /** Findings recorded and batches accepted. Zero of either is the tell. */
+  findings: number;
+  batches: number;
+  batches_rejected: number;
+  /**
+   * How many times the call was issued. The pool does not retry today, so this
+   * is 1 on every row; it exists so that adding retry later does not also mean
+   * changing the record shape and orphaning every run already on disk.
+   */
+  attempts: number;
+  /** Present only when the call threw. The message, trimmed. */
+  failed?: string;
+}
+
+export interface StageTelemetry {
+  stage: string;
+  started_at: string;
+  duration_ms: number;
+  cost_usd: number;
+  tool_calls: number;
+  turns: number;
+  /** Null for a stage that makes no model call, so it has no cap to be near. */
+  max_turns: number | null;
+  /**
+   * Model-reported API time. The gap between this and duration_ms is time the
+   * stage spent outside the model -- for L2 that is web search, which is the
+   * whole question when asking why research is slow. Captured by every stage
+   * from the start and then dropped here, which made that question
+   * unanswerable from the record.
+   */
+  api_duration_ms?: number;
+  stubbed: boolean;
+  /**
+   * True when the stage runs a model. This is what separates L4's honest zero
+   * from a stage that cost nothing because it did nothing.
+   */
+  model: boolean;
+  /** L2 only: one row per leg per branch. */
+  calls?: CallTelemetry[];
+  /** Present when the stage threw. The run is still recorded. */
+  failed?: string;
+}
+
+/**
+ * One run. Keyed by its start timestamp, appended and never rewritten, so two
+ * runs of the same trip can be compared rather than the later one replacing
+ * what the earlier one showed.
+ */
+export interface RunTelemetry {
+  run_id: string;
+  trip_id: string;
+  /** How the run was launched: the pipeline, a resume, a single leg. */
+  entrypoint: string;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  cost_usd: number;
+  /** The trip description this run was planning, when one was read from disk. */
+  fixture: string | null;
+  /** HEAD at the time, so two runs differ by code as well as by clock. */
+  git_commit: string | null;
+  /** Legs on the trip when the run finished. A change between runs is worth seeing. */
+  leg_count: number | null;
+  /**
+   * True when the run did not build its own itinerary — a resume, or a
+   * pipeline run over a trip L1 short-circuited because META already existed.
+   *
+   * Recorded so a warm run is never compared against a cold one. The wall
+   * clock of a run that skipped L1 and the wall clock of a run that did not
+   * are different measurements, and the only thing distinguishing them
+   * afterwards is this flag.
+   *
+   * Derived from the stages rather than set by the caller, so it cannot be
+   * forgotten. Optional because records written before it existed have to
+   * keep reading; the report infers it for those.
+   */
+  warm?: boolean;
+  stages: StageTelemetry[];
 }

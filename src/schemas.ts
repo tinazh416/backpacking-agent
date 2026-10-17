@@ -277,3 +277,53 @@ export const askUserSchema = z.object({
   options: z.array(z.string()).optional(),
   deferrable: z.boolean().default(true),
 });
+
+// ---------------------------------------------------------------------------
+// Tool-facing shapes
+// ---------------------------------------------------------------------------
+
+/**
+ * The shape a tool *declares* is not the schema its handler *enforces*.
+ *
+ * The MCP server validates tool input against the declared shape before the
+ * handler ever runs, and its rejection is a raw Zod dump: ten kilobytes of
+ * serialised schema internals for one empty `legs` array, with none of the
+ * collapsing compactIssue() does for the 57-member slot vocabulary. That is not
+ * a repair instruction, which is the one thing a handler error has to be.
+ *
+ * L1 read one of those dumps, concluded the trip_id was burned, forked it, and
+ * deadlocked. So validation belongs in the handler, where the error text is
+ * written for a model to act on.
+ *
+ * `.catch()` makes a schema unable to fail: the raw value passes straight
+ * through and the handler's strict parse produces the error. The generated JSON
+ * Schema is the inner schema's, unchanged, so the model still sees the full
+ * contract — the enums, the item shapes, the required keys. Only the rejecting
+ * authority moves.
+ */
+function lenient<T extends z.ZodType>(schema: T) {
+  // Converting to JSON Schema, Zod calls the catch function with no argument
+  // and writes what it returns as the field's `default`, over the inner one.
+  // So with no context it must return what the inner schema makes of an absent
+  // key: `.default(true)` stays `default: true`, anything else stays unset.
+  // If it throws instead -- `({ value }) => value` did -- the shape cannot be
+  // converted, and the SDK's MCP server lists no tools without reporting it.
+  // Every stage lost every tool that way. tests/tool-shapes.test.ts holds this.
+  const absent = schema.safeParse(undefined);
+  const whenAbsent = absent.success ? absent.data : undefined;
+  return schema.catch((ctx) => (ctx ? ctx.value : whenAbsent) as z.output<T>);
+}
+
+/** Every value of an object schema's shape made non-rejecting. */
+function toolShape<T extends z.ZodObject<z.ZodRawShape>>(schema: T) {
+  return Object.fromEntries(
+    Object.entries(schema.shape).map(([k, v]) => [k, lenient(v as z.ZodType)]),
+  ) as unknown as { [K in keyof T['shape']]: z.ZodCatch<T['shape'][K]> };
+}
+
+export const itineraryToolShape = toolShape(itinerarySchema);
+export const researchBatchToolShape = toolShape(researchBatchSchema);
+export const profileToolShape = toolShape(profileSchema);
+export const askUserToolShape = toolShape(askUserSchema);
+export const decisionToolShape = toolShape(decisionSchema);
+export const openStatementToolShape = toolShape(openStatementSchema);

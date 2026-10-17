@@ -14,6 +14,8 @@ state/
 .trip-state/
 
 # Build / tooling output
+.next/
+next-env.d.ts
 dist/
 build/
 *.tsbuildinfo
@@ -26,3 +28,6 @@ npm-debug.log*
 
 # OS
 .DS_Store
+
+# Measurement scratch: per-leg A/B copies of trip state.
+.measure/

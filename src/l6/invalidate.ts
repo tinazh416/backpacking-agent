@@ -150,6 +150,19 @@ export interface InvalidationPlan {
  */
 export function planInvalidation(
   store: TripStore,
+  /**
+   * Stages to force on top of whatever the topics imply. **No production path
+   * supplies this.** It is here so the tests can exercise stage selection and
+   * the key-lifecycle refusals independently of classification, which is the
+   * only way to test either half on its own.
+   *
+   * It was once on the `replan` tool, where the model could pass it. That made
+   * the reach something the model could choose, which is exactly what
+   * FINDING_EFFECTS exists to stop -- and the union below means it could only
+   * ever widen, so the failure mode was a profile regenerating for nothing.
+   * If you are about to wire this to a caller, that caller is choosing reach
+   * by hand; name the topic instead.
+   */
   requestedStages: string[],
   requestedKeys: string[],
   changedTopics: string[] = [],
@@ -181,8 +194,12 @@ export function planInvalidation(
       case 'append-only':
         refused.push({
           key,
-          reason:
-            'append-only. Re-running research adds a record under a new as_of; the prior finding stays readable.',
+          reason: key.includes('#TELEMETRY#')
+            ? // Not a planning input, but not disposable either. The record of
+              // what ran is the only evidence of why the plan looks as it does,
+              // and a re-plan that erased it would make two runs incomparable.
+              'append-only run history. Dropping it changes nothing in the plan and destroys the record of what produced it.'
+            : 'append-only. Re-running research adds a record under a new as_of; the prior finding stays readable.',
         });
         break;
       case 'human-authored':
@@ -194,6 +211,13 @@ export function planInvalidation(
         break;
       case 'regenerable':
         if (store.has(key)) toDrop.push(key);
+        break;
+      case 'run-status':
+        refused.push({
+          key,
+          reason:
+            'run bookkeeping, not a planning input. No stage regenerates it and dropping it changes nothing in the plan.',
+        });
         break;
     }
   }

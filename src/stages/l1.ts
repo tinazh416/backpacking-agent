@@ -19,8 +19,10 @@
  */
 
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
-import { askUserSchema, itinerarySchema } from '../schemas.js';
+import { askUserToolShape, itineraryToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
+import { stageEnv } from './env.js';
+import { watchdog } from './watchdog.js';
 import { REQUIRED_ELICITATIONS, askUser, writeItinerary } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legsPrefix, metaKey } from '../store/keys.js';
@@ -32,6 +34,12 @@ export const TRIP_ID = 'france-2026';
 
 /** Ceilings, so one prompt cannot become an unbounded run. */
 const MAX_TURNS = 40;
+/**
+ * Overridable for measurement, same as L2. L1 must elicit bag capacity,
+ * laundry preference and rental openness rather than defaulting them, so a
+ * faster model that guesses any of the three fails regardless of its time.
+ */
+const L1_MODEL = process.env.PACKING_L1_MODEL ?? 'claude-opus-5';
 const MAX_BUDGET_USD = 4;
 const MODEL = 'claude-opus-5';
 
@@ -126,6 +134,23 @@ export async function runL1(
     );
   }
 
+  // META, LEG and DAY are write-once, so a trip that already has an itinerary
+  // cannot be given another one. Discovering that inside the model call costs a
+  // conversation, the traveller's time on questions already answered, and a few
+  // dollars, to arrive at a rejection no payload can clear. Hand back what is on
+  // disk instead; a re-run of the same fixture is then idempotent rather than
+  // wedged.
+  if (store.has(metaKey(tripId))) {
+    const existing = readBack(store, tripId);
+    console.log(
+      `  [L1] ${tripId} already has an itinerary on disk: ${existing.legs.length} legs, ${existing.days.length} days. Not re-extracting.`,
+    );
+    console.log(
+      `       META/LEG/DAY are write-once. To extract again, delete state/${tripId}.json or run under a different trip id.`,
+    );
+    return { stage: 'L1', stubbed: false, keysWritten: [], output: existing };
+  }
+
   const keysWritten: string[] = [];
   let wroteItinerary = false;
   let toolCalls = 0;
@@ -134,14 +159,24 @@ export async function runL1(
     name: 'l1',
     version: '1.0.0',
     instructions: 'Extraction and elicitation for one trip. No research, no wardrobe.',
+    // Never deferred behind tool search. See the note on the l2 server.
+    alwaysLoad: true,
     tools: [
       tool(
         'ask_user',
         'Put one question to the traveller and get their answer. One question per call, never batched. Lead with the finding, then the question, then what the answer changes.',
-        askUserSchema.shape,
+        askUserToolShape,
         async (args) => {
           toolCalls++;
-          const r = await askUser(store, tripId, args, asker, 'L1');
+          // A person is slow on purpose. Silence while they answer is not the
+          // subprocess being dead, and it is the one case we can tell apart.
+          const resume = dog.pause();
+          let r;
+          try {
+            r = await askUser(store, tripId, args, asker, 'L1');
+          } finally {
+            resume();
+          }
           if (!r.ok) return errorText(r.error);
           keysWritten.push(...r.keysWritten);
           return text(
@@ -154,10 +189,10 @@ export async function runL1(
       tool(
         'write_itinerary',
         'Write the complete itinerary: trip record, legs, and one day record per day. Call once. Rejected unless legs are contiguous, the day count matches the trip length, and the three required questions were asked.',
-        itinerarySchema.shape,
+        itineraryToolShape,
         async (args) => {
           toolCalls++;
-          const r = writeItinerary(store, args);
+          const r = writeItinerary(store, tripId, args);
           if (!r.ok) return errorText(r.error);
           keysWritten.push(...r.keysWritten);
           wroteItinerary = true;
@@ -168,18 +203,33 @@ export async function runL1(
   });
 
   const today = new Date().toISOString().slice(0, 10);
+  // Liveness guard: an unsettled query() used to hang the stage and let the
+  // whole process exit 0 with nothing recorded. See watchdog.ts.
+  const dog = watchdog('L1');
   const run = query({
     prompt: buildTask(tripText, tripId, today),
     options: {
-      model: MODEL,
+      model: L1_MODEL,
       systemPrompt: loadPrompt('L1'),
       mcpServers: { l1: l1Tools },
       // The lane. L1 cannot reach research or the wardrobe because those tools
       // are absent, not because a prompt asked it not to.
+      // The surface. `allowedTools` is a PERMISSION allowlist -- the SDK says so:
+      // "To restrict which tools are available, use the `tools` option instead."
+      // Under permissionMode 'bypassPermissions' it auto-allows what is already
+      // auto-allowed, so on its own it restricted nothing: the stages were
+      // running on the full claude_code preset. `tools` is the lane.
+      // [] removes every built-in. The MCP tools below are not built-ins and stay.
+      tools: [],
       allowedTools: ['mcp__l1__ask_user', 'mcp__l1__write_itinerary'],
       // Isolation: no filesystem settings and no CLAUDE.md. This repo's
       // CLAUDE.md is about building the system, not about planning a trip.
       settingSources: [],
+      // Only the server above: no claude.ai connectors. See the note in l2.ts.
+      strictMcpConfig: true,
+      // Hygiene: no parent session's socket, token or id. See env.ts.
+      env: stageEnv(),
+      abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
       maxBudgetUsd: MAX_BUDGET_USD,
@@ -190,13 +240,26 @@ export async function runL1(
   let resultText = '';
   let subtype = '';
 
-  for await (const message of run) {
-    if (message.type === 'result') {
-      subtype = message.subtype;
-      costUsd = message.total_cost_usd ?? 0;
-      resultText = 'result' in message ? String(message.result ?? '') : '';
+  let turns = 0;
+  let apiMs = 0;
+  try {
+    for await (const message of run) {
+      // Proof of life. Silence, not elapsed time, is what the guard measures.
+      dog.tick();
+      if (message.type === 'result') {
+        subtype = message.subtype;
+        costUsd = message.total_cost_usd ?? 0;
+        turns = message.num_turns ?? 0;
+        apiMs = message.duration_api_ms ?? 0;
+        resultText = 'result' in message ? String(message.result ?? '') : '';
+      }
     }
+  } finally {
+    // Always: the timer is unref'd, but a live one still fires into a
+    // finished stage and aborts a controller nobody is listening to.
+    dog.stop();
   }
+  if (dog.wedged) throw dog.wedged;
 
   // SETUP.md: a missing or expired session returns success with a zero cost and
   // the auth error buried in the result text. Treat that as the failure it is.
@@ -217,5 +280,11 @@ export async function runL1(
 
   const itinerary = readBack(store, tripId);
   console.log(`  [L1] ${toolCalls} tool calls, $${costUsd.toFixed(4)}`);
-  return { stage: 'L1', stubbed: false, keysWritten, output: itinerary };
+  return {
+    stage: 'L1',
+    stubbed: false,
+    keysWritten,
+    output: itinerary,
+    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs },
+  };
 }

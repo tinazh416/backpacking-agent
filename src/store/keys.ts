@@ -7,7 +7,12 @@
  * classify() is where they become code.
  */
 
-export type Lifecycle = 'write-once' | 'append-only' | 'regenerable' | 'human-authored';
+export type Lifecycle =
+  | 'write-once'
+  | 'append-only'
+  | 'regenerable'
+  | 'human-authored'
+  | 'run-status';
 
 const SEP = '#';
 
@@ -50,6 +55,26 @@ export function researchKey(tripId: string, legId: string, topic: string, asOf: 
   return `${legKey(tripId, legId)}${SEP}RESEARCH${SEP}${seg('topic', topic)}${SEP}${seg('asOf', asOf)}`;
 }
 
+// --- append-only: the record of what ran ------------------------------------
+
+/**
+ * One record per run, keyed by the instant it started. Append-only for the
+ * same reason research is: the point of keeping it is comparing a run against
+ * the one before, and a key that overwrites can only ever show the last one.
+ *
+ * Not a planning input. No stage reads it and it says nothing about the trip —
+ * but unlike RUN, dropping it is a real loss, so L6 refuses it as append-only
+ * rather than as bookkeeping.
+ */
+export function telemetryKey(tripId: string, startedAt: string): string {
+  return `${tripPrefix(tripId)}${SEP}TELEMETRY${SEP}${seg('startedAt', startedAt)}`;
+}
+
+/** Prefix for every recorded run of a trip. Pass to store.keys(). */
+export function telemetryPrefix(tripId: string): string {
+  return `${tripPrefix(tripId)}${SEP}TELEMETRY`;
+}
+
 // --- regenerable: overwrite freely ------------------------------------------
 
 export function profileKey(tripId: string): string {
@@ -74,6 +99,16 @@ export function questionKey(tripId: string, questionId: string): string {
   return `${tripPrefix(tripId)}${SEP}QUESTION${SEP}${seg('questionId', questionId)}`;
 }
 
+// --- run-status: where a run has got to, and what it is waiting on ----------
+
+/**
+ * Overwritten freely by whoever drives the run, but not regenerable: no stage
+ * produces it, so L6 must not be offered it as something to drop.
+ */
+export function runKey(tripId: string): string {
+  return `${tripPrefix(tripId)}${SEP}RUN`;
+}
+
 // --- classification ---------------------------------------------------------
 
 /**
@@ -91,6 +126,8 @@ export function classify(key: string): Lifecycle {
   if (parts[2] === 'PROFILE' || parts[2] === 'MATCH' || parts[2] === 'REQUIREMENT') {
     return 'regenerable';
   }
+  if (parts[2] === 'TELEMETRY' && parts.length === 4) return 'append-only';
+  if (parts[2] === 'RUN' && parts.length === 3) return 'run-status';
   throw new Error(`unclassified key: ${key}`);
 }
 

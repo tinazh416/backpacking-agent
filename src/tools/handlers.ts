@@ -111,28 +111,58 @@ export const REQUIRED_ELICITATIONS: { id: string; field: string }[] = [
   { id: 'rental-openness', field: 'trip.rental_openness' },
 ];
 
-export function writeItinerary(store: TripStore, payload: unknown): ToolResult {
+export function writeItinerary(store: TripStore, tripId: string, payload: unknown): ToolResult {
   const { data, error } = parseOr(itinerarySchema, payload, 'write_itinerary');
   if (error) return fail(error);
   const it = data as Itinerary;
 
-  // Elicit rather than assume. Checked here rather than trusted to the prompt.
-  const notAsked = REQUIRED_ELICITATIONS.filter((r) => {
-    const q = store.get<Question>(questionKey(it.trip.trip_id, r.id));
-    return !q || q.status !== 'answered';
-  });
-  if (notAsked.length > 0) {
+  // The trip_id belongs to the caller, not to the payload.
+  //
+  // It used to be read off the payload, and every other key in this handler
+  // followed it. A model that changed it — because the write-once message told
+  // it to — moved the itinerary to a trip_id under which nothing else existed:
+  // the elicited answers stayed filed under the real one, so the check below
+  // failed forever, and ask_user could not repair it because ask_user writes
+  // under the caller's id too. Four calls, no way out. Pin it here.
+  if (it.trip.trip_id !== tripId) {
     return fail(
-      `write_itinerary: ${notAsked.map((r) => r.field).join(', ')} ${notAsked.length === 1 ? 'was' : 'were'} never elicited.`,
-      `Call ask_user once for each, using question_id ${notAsked.map((r) => `"${r.id}"`).join(', ')}, then call write_itinerary again.`,
-      'These are not publicly knowable and must not be defaulted.',
+      `write_itinerary: trip.trip_id is "${it.trip.trip_id}" but this run is planning "${tripId}".`,
+      `Set trip.trip_id to "${tripId}" and call again.`,
+      'The trip_id is fixed by the caller. Elicited answers, research and every downstream key are filed under it; a fork strands them and nothing can be written under the new one.',
     );
   }
 
-  if (store.has(metaKey(it.trip.trip_id))) {
+  // Elicit rather than assume. Checked here rather than trusted to the prompt.
+  const required = REQUIRED_ELICITATIONS.map((r) => ({
+    ...r,
+    question: store.get<Question>(questionKey(tripId, r.id)),
+  }));
+  const neverAsked = required.filter((r) => !r.question);
+  // Asked, and the traveller did not answer. ask_user will not put a recorded
+  // question a second time, so telling the model to ask again is telling it to
+  // loop. Say the run cannot complete instead.
+  const unanswered = required.filter((r) => r.question && r.question.status !== 'answered');
+
+  if (neverAsked.length > 0) {
     return fail(
-      `write_itinerary: trip ${it.trip.trip_id} already has an itinerary, and META/LEG/DAY are write-once.`,
-      'A change to the itinerary itself is a new trip. Use a different trip_id.',
+      `write_itinerary: ${neverAsked.map((r) => r.field).join(', ')} ${neverAsked.length === 1 ? 'was' : 'were'} never elicited.`,
+      `Call ask_user once for each, using question_id ${neverAsked.map((r) => `"${r.id}"`).join(', ')}, then call write_itinerary again.`,
+      'These are not publicly knowable and must not be defaulted.',
+    );
+  }
+  if (unanswered.length > 0) {
+    return fail(
+      `write_itinerary: ${unanswered.map((r) => `${r.field} (${r.question!.status})`).join(', ')} — asked, not answered.`,
+      'These cannot be defaulted and a recorded question is never re-asked, so no further call can clear this.',
+      'Stop calling write_itinerary. Say in your final message which fields the traveller still has to supply.',
+    );
+  }
+
+  if (store.has(metaKey(tripId))) {
+    return fail(
+      `write_itinerary: trip ${tripId} already has an itinerary, and META/LEG/DAY are write-once.`,
+      'No payload can clear this and the trip_id is not yours to change.',
+      `Stop calling write_itinerary and say so: re-extracting needs the operator to clear state/${tripId}.json or run under a different trip id.`,
     );
   }
 
@@ -210,7 +240,6 @@ export function writeItinerary(store: TripStore, payload: unknown): ToolResult {
   }
 
   const written: string[] = [];
-  const tripId = it.trip.trip_id;
   store.put(metaKey(tripId), it.trip, 'L1');
   written.push(metaKey(tripId));
   for (const leg of it.legs) {
@@ -313,6 +342,92 @@ export function writeResearch(store: TripStore, tripId: string, payload: unknown
 // L3 — write_profile
 // ---------------------------------------------------------------------------
 
+
+/**
+ * One leg's share of the profile. Validated, returned, and NOT written.
+ *
+ * L3 fans out across legs, and a profile is a single trip-wide key written
+ * invalidate-then-put. Six concurrent calls to `write_profile` would each
+ * clobber the others and the last one would win — silent data loss rather
+ * than an error. So a per-leg call validates its own leg and hands the
+ * entries back; the caller concatenates and writes once through
+ * `write_profile`, whose trip-wide coverage check is the re-assert.
+ *
+ * The checks here are the same two, narrowed: netting against this leg's
+ * supplied equipment, and coverage of this leg's days. They exist so the
+ * model repairs its own leg while it still has the context to, instead of
+ * the whole fan-out failing at the end on a day it can no longer see.
+ */
+export type LegProfileResult =
+  | { ok: true; summary: string; entries: ProfileEntry[] }
+  | { ok: false; error: string };
+
+export function validateLegProfile(
+  store: TripStore,
+  tripId: string,
+  legId: string,
+  payload: unknown,
+): LegProfileResult {
+  const { data, error } = parseOr(profileSchema, payload, 'write_leg_profile');
+  if (error) return { ok: false, error };
+  const entries = (data as { entries: ProfileEntry[] }).entries;
+
+  const leg = store.get<Leg>(legKey(tripId, legId));
+  if (!leg) return { ok: false, error: `write_leg_profile: no leg "${legId}" on this trip.` };
+
+  const legDays = store
+    .keys(legKey(tripId, legId))
+    .filter(isDayKey)
+    .map((k) => store.get<Day>(k)!);
+  if (legDays.length === 0) {
+    return { ok: false, error: `write_leg_profile: leg ${legId} has no days. L1 must run first.` };
+  }
+  const own = new Set(legDays.map((d) => d.day_id));
+
+  const problems: string[] = [];
+  const covered = new Set<string>();
+
+  for (const e of entries) {
+    if (!own.has(e.day_id)) {
+      // Naming the other leg matters: the likely mistake is answering for the
+      // whole trip, and "not a day in this trip" would send the model looking
+      // for a typo instead.
+      problems.push(
+        `${e.day_id}: not a day of leg ${legId}. This call covers only ${legId}; another call covers that day.`,
+      );
+      continue;
+    }
+    covered.add(e.day_id);
+
+    // Same netting rule as the trip-wide write, against this leg only. A leg
+    // that issues skis generates none of them on any of its days.
+    if (leg.equipment_provided_on_site.includes(e.capability_needed)) {
+      problems.push(
+        `${e.day_id}: ${e.capability_needed} (${slotLabel(e.capability_needed)}) is in equipment_provided_on_site for ${legId} — drop this entry`,
+      );
+    }
+  }
+
+  const uncovered = [...own].filter((d) => !covered.has(d));
+  if (uncovered.length > 0) {
+    problems.push(`no profile entry for day(s) ${uncovered.join(', ')}`);
+  }
+
+  if (problems.length > 0) {
+    return {
+      ok: false,
+      error:
+        `write_leg_profile: ${problems.join('; ')}. ` +
+        `Every day of ${legId} needs at least one entry, and supplied equipment is subtracted first.`,
+    };
+  }
+
+  return {
+    ok: true,
+    summary: `${legId}: ${entries.length} entries across ${covered.size} day(s)`,
+    entries,
+  };
+}
 export function writeProfile(store: TripStore, tripId: string, payload: unknown): ToolResult {
   const { data, error } = parseOr(profileSchema, payload, 'write_profile');
   if (error) return fail(error);
@@ -412,6 +527,14 @@ export async function askUser(
   const { data, error } = parseOr(askUserSchema, payload, 'ask_user');
   if (error) return fail(error);
   const q = data as Parameters<Asker>[0];
+
+  // Whether one of the three required fields is deferrable is not the model's
+  // call. write_itinerary refuses the itinerary without them and a deferred
+  // question is never re-asked, so accepting a deferral here ends the stage —
+  // and it ends it several calls later, at a rejection nothing can repair.
+  if (REQUIRED_ELICITATIONS.some((r) => r.id === q.question_id)) {
+    q.deferrable = false;
+  }
 
   const key = questionKey(tripId, q.question_id);
   let existing = store.get<Question>(key);

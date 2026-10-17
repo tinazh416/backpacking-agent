@@ -75,12 +75,39 @@ Persist after each stage, keyed `trip#leg#day`.
 - `PROFILE`, `MATCH`, `REQUIREMENT#*` — regenerable, overwrite freely
 - `DECISION#*` — human-authored, must survive refresh and replay into L4
 - `QUESTION#*` — deferred or declined; recorded so it is not re-asked
+- `TELEMETRY#*` — append-only, keyed by the instant the run started. One record
+  per run: per stage its duration, cost, tool calls and turns against the cap,
+  and for L2 the same per call keyed by leg and branch. Written by whoever
+  drives the run, never by a stage, and read by `npm run runs <tripId>`
+- `RUN` — where a web-driven run has got to and the question it is waiting on. Bookkeeping, overwritten freely by `src/web/`, read by no stage, and not regenerable: L6 is refused if it tries to drop it
 
-L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, append to research, never touch the write-once keys. A correction that alters the itinerary itself is a new trip — say so rather than mutating `LEG#*`.
+L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, append to research, never touch the write-once keys. It refuses `TELEMETRY#*` for its own reason: no stage regenerates it, so dropping it buys nothing and costs the only record of what produced the plan. A correction that alters the itinerary itself is a new trip — say so rather than mutating `LEG#*`.
+
+## The web app
+
+`app/` is a Next.js front end on the same pipeline; `src/web/` is everything it adds. `npm run web`.
+
+**The page renders trip state and nothing else.** A run's stage, its pending question and its plan are all read from the store on each poll. Anything kept only in a React component or a module variable is lost on refresh, which is the one thing the web app promises not to do. The exception is the resolver behind a pending question, which cannot be persisted — so a run does not survive the server process, and the view says `interrupted` rather than pretending.
+
+**A watcher shares the run's store.** `runPipeline` takes `store` for this. A second `TripStore` on the same trip flushes its own copy of the records over the first one's.
+
+**The plan view is `renderPlan`.** Do not rebuild the plan as components from `MATCH`: that is a second composition of the same plan, and L5 is asking questions about the first one.
+
+**The stages do not know about the web.** A web concern that seems to need a change in `src/stages/` belongs in the `Asker` or in `RunOptions`.
 
 ## Prompts are files
 
 System prompts live in `src/prompts/*.md` and load at runtime. Edit the markdown, not string literals in the stage modules. If you change a prompt's output contract, update the Zod schema in the same commit.
+
+## The spec
+
+`specs/spec-v1.1.md` describes what this is. Two rules keep it worth reading.
+
+**If a build changes a behaviour the spec describes, update the spec in the same commit.** Not afterwards, not in a cleanup pass. A spec that lags the code by one commit is still trustworthy; one that lags by ten is a document people stop opening, and then the next person builds from it anyway.
+
+**If the spec was wrong rather than out of date, say so in `RUN-NOTES.md`.** Those are different failures and the distinction is worth keeping. Out of date means we changed our minds and the spec had not caught up. Wrong means it described something we never built, or described it in a way the build showed to be incoherent — and that is a finding about the design, not bookkeeping. The spec gets corrected; the note records that it was corrected and what the build learned.
+
+**The spec is not a historical record.** A section describing something we did not build is worse than no section, because it will be believed. Delete it, or rewrite it to say what is actually there. If the earlier intent is worth preserving — and it usually is, because the reason something was abandoned is the expensive part — that belongs in `RUN-NOTES.md`, which *is* a historical record and is read as one.
 
 ## Tool handler conventions
 
@@ -91,6 +118,36 @@ A handler error does not stop the agent loop — the SDK returns it to the model
 - Never return a bare exception or stack trace
 
 Zod validates shape. Anything requiring knowledge of the itinerary — day coverage, date alignment, whether research contradicts what L1 declared — is a handler check against the store, not a schema rule.
+
+**A tool declares a lenient shape and validates in the handler.** Pass the
+`*ToolShape` from `src/schemas.ts`, never `someSchema.shape`. The MCP server
+validates tool input *before* the handler runs, and its rejection is a raw Zod
+dump — 76,452 characters for one empty `legs` array, with none of
+`compactIssue`'s collapsing, because that code only sees payloads the MCP layer
+let through. L1 read one of those, concluded the trip_id was burned, forked it,
+and deadlocked. `lenient()` wraps a schema in `.catch()` so it cannot reject;
+the JSON Schema the model sees is unchanged.
+
+That holds only while the catch function survives being called with no
+argument, which is how Zod finds a JSON Schema default. `({ value }) => value`
+does not, the shape becomes unconvertible, and the SDK's MCP server lists no
+tools and reports nothing. Every stage ran without its tools for two days that
+way. `tests/tool-shapes.test.ts` compares each `*ToolShape` to its strict
+schema; if it fails, no stage has tools.
+
+Every stage also passes `strictMcpConfig: true`. `settingSources: []` does not
+reach account-level MCP, and without it the claude.ai connectors join every
+lane.
+
+**A rejection that cannot be repaired must say so.** "Call ask_user, then call
+write_itinerary again" is an instruction to loop when `ask_user` will not
+re-put a recorded question. Name the repair, or say to stop and what the person
+has to do — never leave the model a retry that cannot work.
+
+**An identity fixed by the caller is not read off the payload.** `write_itinerary`
+takes `tripId` and refuses a payload that disagrees. It used to trust
+`payload.trip.trip_id` while `ask_user` and `readBack` used the caller's, and a
+one-character divergence stranded every elicited answer.
 
 ## Testing
 
