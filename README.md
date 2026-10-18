@@ -109,13 +109,75 @@ it stops too, and the page says "interrupted" rather than showing a spinner.
 The itinerary and research already written are kept, and `npm run resume` picks
 up from them.
 
-No auth, no settings, one user. It binds to 127.0.0.1 because anyone who can
-reach it can start a run, and a run spends money. It runs under webpack
+No auth, no settings, one user. `npm run web` binds 127.0.0.1 because anyone
+who can reach it can start a run, and a run spends money. The deployable
+configuration cannot bind loopback and still be reachable, so it moves that
+guard to the routes that spend — see Deploying the viewer. It runs under webpack
 (`--webpack`), not Turbopack: the pipeline imports `./x.js` for `./x.ts`, and
 only webpack can be told to resolve that.
 
+## Deploying the viewer
+
+The image serves plans that already exist. It **cannot start a run**, and it
+carries **no model credentials** — there is nothing in it to call a model with.
+
+    docker build -t solo-travel-agent .
+    docker run --rm -p 3000:3000 solo-travel-agent
+
+Then http://127.0.0.1:3000. On Railway, a Git push builds the same Dockerfile;
+set `READ_ONLY=1` and nothing else.
+
+### Environment
+
+| | Default | Why |
+|---|---|---|
+| `READ_ONLY` | off | `1` refuses both POST routes with 403. **Set it on anything public.** |
+| `STATE_DIR` | `state` | Where the plans are. Relative to the working directory, which is the WORKDIR. |
+| `PORT` | 3000 | Railway injects it; `next start` reads it. |
+
+`ANTHROPIC_API_KEY` is deliberately absent. It is needed to *produce* a plan,
+never to serve one.
+
+### Why READ_ONLY exists
+
+Locally the app binds `127.0.0.1`, and that loopback binding was the only thing
+stopping a stranger starting a run — which spends real money. A container has
+to bind `0.0.0.0` to be reachable at all, so the guard moved from the socket to
+the two routes that can spend: starting a run, and answering a question. Reads
+are untouched.
+
+It is off by default so local development is unchanged, and on in the image.
+
+### The plans are baked in, not mounted
+
+Nothing writes on a read-only deploy, so a volume would buy durability for
+writes that never happen. `COPY state ./state` puts them in the image at build
+time.
+
+That means **new trips need a rebuild**, which is the intended shape: the agent
+runs on your machine, and deploying is how its output ships.
+
+`state/` is gitignored except for two negated paths in `.gitignore`. To ship
+another trip, add a line:
+
+    !state/trip-whatever.json
+
+Without it the file is untracked, a Git-triggered build never sees it, and the
+viewer comes up without that trip and says nothing. Shipping a plan is an
+explicit act.
+
+### What the image cannot do
+
+Starting a run and answering a question both need the agent in the same
+process as the request — the job is fired inside the request, the pending
+question's resolver is an in-memory promise, and `openStore` prefers the live
+in-process store. Those three are why the agent stays local; they are written
+up in `RUN-NOTES.md` under "Deploying the viewer".
+
 ## File layout
 
+    Dockerfile          the viewer image: builds the app, bakes state in
+    .dockerignore       note: state/ is NOT excluded here, deliberately
     src/
       types.ts            every closed vocabulary and record shape. Authoritative.
       schemas.ts          Zod for every model-produced payload. Shape only.

@@ -9,8 +9,20 @@ node_modules/
 # Claude Code local session and settings files
 .claude/
 
-# Persisted trip state — written by the system, not source
-state/
+# Persisted trip state — written by the system, not source.
+#
+# `state/*` and not `state/`: git does not descend into an ignored directory,
+# so a negation inside one never matches and the file stays untracked with
+# nothing saying why. Ignoring the contents instead leaves the directory
+# visible, which is what makes the exceptions below work.
+#
+# The exceptions are the plans the deployed viewer serves. They are committed
+# so a Git-triggered build has something to bake into the image — see
+# RUN-NOTES, "Baking state into the image". Shipping a plan is meant to be an
+# explicit act: add a line here, or it does not ship.
+state/*
+!state/trip-learn-french-and-ski.json
+!state/trip-mount-baker.json
 .trip-state/
 
 # Build / tooling output
