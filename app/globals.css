@@ -335,3 +335,22 @@ td {
   display: block;
   margin: 0.2rem 0 0;
 }
+
+/* A run that is queued or parked is not broken, so it does not read as an
+   error. Parked gets its own weight because it is the one the visitor has to
+   do something about. */
+.notice {
+  margin: 1rem 0;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--line);
+  background: var(--panel, transparent);
+}
+
+.notice-parked {
+  border-left-color: var(--accent);
+}
+
+.status-queued,
+.status-parked {
+  color: var(--accent);
+}

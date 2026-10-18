@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { REQUIRED_ELICITATIONS } from '../src/elicitations.js';
 import { planInvalidation } from '../src/l6/invalidate.js';
 import type { RunOptions, RunOutcome } from '../src/orchestrator.js';
-import { classify, questionKey, runKey } from '../src/store/keys.js';
+import { classify, metaKey, questionKey, runKey } from '../src/store/keys.js';
 import { TripStore } from '../src/store/store.js';
 import { askUser } from '../src/tools/handlers.js';
 import type { Question, RunState } from '../src/types.js';
@@ -331,14 +331,26 @@ describe('a run as a background job', () => {
     });
   });
 
-  it('will not start a second run on a trip that exists', async () => {
-    const run = async () => outcome('');
+  it('will not extract a second itinerary over one that exists, but will resume', async () => {
+    // The guard is the itinerary, not the state file. META, LEG and DAY are
+    // write-once, so a second extraction would keep the first one's legs and
+    // pay for research again on top of them -- whereas a queued or parked trip
+    // has a state file and nothing to protect.
+    const run = async (opts: RunOptions): Promise<RunOutcome> => {
+      opts.store!.put(metaKey(TRIP_ID), { trip_id: TRIP_ID, name: 'France' }, 'L1');
+      opts.store!.flush();
+      return outcome('');
+    };
     const opts = { stateDir, run, elicited: ELICITED };
     startRun(TRIP_ID, 'Six weeks in France.', opts);
-    await settle();
+    await until('the itinerary to be written', () => onDisk().status === 'done');
 
     const again = startRun(TRIP_ID, 'Six weeks in France.', opts);
     expect(again.ok).toBe(false);
+    expect((again as { error: string }).error).toContain('already has an itinerary');
+    // The same trip picked up deliberately is the one case that is allowed.
+    expect(startRun(TRIP_ID, 'Six weeks in France.', { ...opts, resume: true }).ok).toBe(true);
+
     expect(startRun('../escape', 'text', opts).ok).toBe(false);
     expect(startRun('empty', '   ', opts).ok).toBe(false);
   });

@@ -27,6 +27,8 @@ import { z } from 'zod';
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
 import { watchdog } from './watchdog.js';
+import { budgetFor, stoppedBy } from './limits.js';
+import type { StageLimits } from './limits.js';
 import {
   applyInvalidation,
   EFFECT_NOTES,
@@ -81,6 +83,7 @@ export async function runL6(
   tripId: string,
   triggers: ReplanTrigger[],
   rerun: StageRunner,
+  limits?: StageLimits,
 ): Promise<StageResult<L6Output>> {
   const passes: L6Pass[] = [];
 
@@ -232,7 +235,7 @@ export async function runL6(
 
   // Liveness guard: an unsettled query() used to hang the stage and let the
   // whole process exit 0 with nothing recorded. See watchdog.ts.
-  const dog = watchdog('L6');
+  const dog = watchdog('L6', undefined, limits?.signal);
   const run = query({
     prompt: task,
     options: {
@@ -259,7 +262,7 @@ export async function runL6(
       abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
-      maxBudgetUsd: MAX_BUDGET_USD,
+      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits),
     },
   });
 
@@ -283,6 +286,7 @@ export async function runL6(
     // skips the check below and reports a cause that explains nothing.
     // Replace it with the one that names the stage and the threshold.
     if (dog.wedged) throw dog.wedged;
+    if (limits?.signal?.aborted) throw stoppedBy(limits, 'L6');
     throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a

@@ -25,6 +25,7 @@ import type { runPipeline } from '../orchestrator.js';
 import { renderPlan } from '../l5/render.js';
 import type { L4Output } from '../stages/l4.js';
 import {
+  questionKey,
   isDayKey,
   isLegKey,
   legKey,
@@ -33,14 +34,16 @@ import {
   metaKey,
   profileKey,
   questionsPrefix,
+  telemetryPrefix,
   tripPrefix,
 } from '../store/keys.js';
 import { TripStore } from '../store/store.js';
 // A bare constants module, deliberately. See the note on the orchestrator
 // import: the read path must not pull in Zod and the schemas either.
 import { REQUIRED_ELICITATIONS } from '../elicitations.js';
-import type { Leg, ProfileEntry, Question, RunState, Trip } from '../types.js';
+import type { Leg, ProfileEntry, Question, RunState, RunTelemetry, Trip } from '../types.js';
 import { recordAnswer, webAsker, writeAnswer } from './asker.js';
+import { INVITE_MODE, positionOf, readControl } from './control.js';
 import type { AnswerResult, WebAsker } from './asker.js';
 import { readRun, startRunState, updateRun } from './run-state.js';
 
@@ -51,7 +54,7 @@ import { readRun, startRunState, updateRun } from './run-state.js';
  * Environment-driven so a read-only image can point at state baked in at build
  * time without a volume. The default is what it has always been.
  */
-const STATE_DIR = process.env.STATE_DIR ?? 'state';
+export const STATE_DIR = process.env.STATE_DIR ?? 'state';
 
 /**
  * Plans that are published, kept apart from plans visitors produce.
@@ -161,6 +164,27 @@ export interface StartOptions {
   elicited?: Elicited;
   /** The pipeline to run. Replaced in tests, which have no model to call. */
   run?: typeof runPipeline;
+  /**
+   * Pick up trip state that already exists: a run that was parked, or one a
+   * restart interrupted. Skips the already-exists refusal and the elicitation
+   * filing, because both have happened once already.
+   */
+  resume?: boolean;
+  /** Stops the run. See the runner: parking, abandonment and shutdown. */
+  signal?: AbortSignal;
+  /** What this run may spend in total, across every stage and re-plan pass. */
+  budgetUsd?: number;
+  /** A size the caller refuses to pay for, applied after L1 and before L2. */
+  checkScale?: (size: { legs: number; days: number }) => string | null;
+  /**
+   * Told how the run ended, with what it cost.
+   *
+   * When it is supplied the caller owns the terminal RunState: a parked run and
+   * a failed one are not the same thing, and only the caller holding the queue
+   * slot knows which this was. Without it, this module records done or failed
+   * as it always has.
+   */
+  onEnd?: (outcome: { error?: unknown; costUsd: number }) => void;
 }
 
 export function startRun(tripId: string, tripText: string, options: StartOptions = {}): StartResult {
@@ -178,25 +202,47 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
   if (tripText.trim().length === 0) {
     return { ok: false, error: 'The trip description is empty.' };
   }
-  // The itinerary is write-once, so a second run on the same id would keep the
-  // first one's legs and pay for research again on top of them.
-  //
-  // The published directory is checked too. A random suffix makes a collision
-  // implausible rather than impossible, and the one case it would matter in --
-  // a run started on the id of a published plan -- is the case the split exists
-  // to prevent, so it is checked rather than reasoned about.
-  const taken =
-    jobs.has(tripId) ||
-    existsSync(join(stateDir, `${tripId}.json`)) ||
-    (publishedDir !== undefined && existsSync(join(publishedDir, `${tripId}.json`)));
-  if (taken) {
+  if (jobs.has(tripId)) {
+    return { ok: false, error: `A run on "${tripId}" is already going.` };
+  }
+  // A visitor run may never be started on the id of a published plan. A random
+  // suffix makes a collision implausible rather than impossible, and this is
+  // the one case where it would matter, so it is checked rather than reasoned
+  // about.
+  if (publishedDir !== undefined && existsSync(join(publishedDir, `${tripId}.json`))) {
     return { ok: false, error: `A trip called "${tripId}" already exists. Give this one a different name.` };
   }
 
-  // Checked before anything is written, so a submission missing an answer
-  // leaves no trip behind to collide with the corrected one.
+  // Constructing a store reads; it does not write. Nothing below is persisted
+  // until the checks have passed.
+  const store = new TripStore(tripId, stateDir);
+
+  // The guard is the itinerary, not the file.
+  //
+  // It used to be the file, and that became wrong in both directions once a run
+  // could be queued: a queued trip has a RUN record on disk before it starts,
+  // so the run refused its own trip as a duplicate and nothing ever ran. What
+  // must not happen is a *second* extraction over an existing itinerary --
+  // META, LEG and DAY are write-once, so it would keep the first one's legs and
+  // pay for research again on top of them.
+  if (store.has(metaKey(tripId)) && options.resume !== true) {
+    return {
+      ok: false,
+      error: `A trip called "${tripId}" already has an itinerary. Give this one a different name.`,
+    };
+  }
+
+  // The requirement is that the three are on record, not that this call
+  // supplied them: a resumed run filed them the first time round, and a queued
+  // one filed them at submit. Checked before anything is written, so a
+  // submission missing an answer leaves no trip behind to collide with the
+  // corrected one.
   const elicited = options.elicited ?? {};
-  const missing = REQUIRED_ELICITATIONS.filter((r) => (elicited[r.id] ?? '').trim().length === 0);
+  const missing = REQUIRED_ELICITATIONS.filter(
+    (r) =>
+      (elicited[r.id] ?? '').trim().length === 0 &&
+      store.get<Question>(questionKey(tripId, r.id))?.status !== 'answered',
+  );
   if (missing.length > 0) {
     return {
       ok: false,
@@ -206,11 +252,14 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
     };
   }
 
-  const store = new TripStore(tripId, stateDir);
-  const asker = webAsker(store);
-  startRunState(store);
-  // Filed before the pipeline starts, so L1 finds them on its first turn.
-  for (const r of REQUIRED_ELICITATIONS) {
+  // The signal reaches the asker as well as the stages: parking aborts a run
+  // exactly while it is waiting on a question, and a poll loop nobody stops
+  // would outlive the run it belongs to.
+  const asker = webAsker(store, options.signal ? { signal: options.signal } : {});
+  if (!readRun(store)) startRunState(store);
+  // Filed before the pipeline starts, so L1 finds them on its first turn. Only
+  // what this call supplied: anything already answered is already right.
+  for (const r of REQUIRED_ELICITATIONS.filter((x) => (elicited[x.id] ?? '').trim().length > 0)) {
     writeAnswer(
       store,
       {
@@ -232,23 +281,48 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
     asker: asker.ask,
     store,
     onStage: (stage) => updateRun(store, { stage }),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.budgetUsd === undefined ? {} : { budgetUsd: options.budgetUsd }),
+    ...(options.resume === true ? { resume: true } : {}),
+    ...(options.checkScale ? { checkScale: options.checkScale } : {}),
   })
     .then((outcome) => {
-      updateRun(store, {
-        status: 'done',
-        stage: null,
-        pending: null,
-        ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
-      });
+      if (!options.onEnd) {
+        updateRun(store, {
+          status: 'done',
+          stage: null,
+          pending: null,
+          ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
+        });
+      } else {
+        // The caller owns the status, but the narrative is the run's own output
+        // and nobody else has it.
+        updateRun(store, {
+          status: 'done',
+          stage: null,
+          pending: null,
+          note: 'Finished.',
+          ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
+        });
+      }
+      options.onEnd?.({ costUsd: outcome.telemetry.cost_usd });
     })
     .catch((err: unknown) => {
       console.error(`run ${tripId} failed: ${err instanceof Error ? err.message : String(err)}`);
-      // The stage that failed stays named: it is where the run stopped.
-      updateRun(store, {
-        status: 'failed',
-        pending: null,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (!options.onEnd) {
+        // The stage that failed stays named: it is where the run stopped.
+        updateRun(store, {
+          status: 'failed',
+          pending: null,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } else {
+        // A stopped run is not a failed one, and only the caller knows which
+        // this was -- so record the reason and leave the status to it. The
+        // pending question stays: parking must not clear what is being asked.
+        updateRun(store, { error: err instanceof Error ? err.message : String(err) });
+      }
+      options.onEnd?.({ error: err, costUsd: lastRunCost(store) });
     })
     .finally(() => {
       jobs.delete(tripId);
@@ -269,15 +343,47 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
  * A live job is still required. Without one nothing is polling, and the page
  * shows such a run as interrupted and offers no question to answer.
  */
-export function postAnswer(tripId: string, questionId: string, answer: string | null): AnswerResult {
+/**
+ * What a trip has cost across every recorded run of it.
+ *
+ * Read from TELEMETRY rather than from the outcome, because the failure path
+ * has no outcome: the recorder writes a record on the way out of a stage that
+ * threw, so an aborted run has already recorded what it spent by the time this
+ * runs. Settling from anywhere else would be settling from a number nobody
+ * kept.
+ */
+export function lastRunCost(store: TripStore): number {
+  return store
+    .list<RunTelemetry>(telemetryPrefix(store.tripId))
+    .reduce((n, r) => n + r.cost_usd, 0);
+}
+
+export function postAnswer(
+  tripId: string,
+  questionId: string,
+  answer: string | null,
+  stateDir = STATE_DIR,
+): AnswerResult {
   const job = jobs.get(tripId);
-  if (!job) {
+  if (job) return recordAnswer(job.store, questionId, answer);
+
+  // No live job. A parked run is exactly that and is still expecting an
+  // answer: nothing is polling, but the question is on disk and the answer
+  // belongs on disk beside it, where the resumed run picks it up. Opening a
+  // second store here is safe only because there is no first one -- that is
+  // what parked means.
+  if (!existsSync(join(stateDir, `${tripId}.json`))) {
+    return { ok: false, error: `There is no trip called "${tripId}".` };
+  }
+  const store = new TripStore(tripId, stateDir);
+  const run = readRun(store);
+  if (run?.status !== 'parked') {
     return {
       ok: false,
       error: 'This run is not active in the server any more, so there is nothing waiting for the answer.',
     };
   }
-  return recordAnswer(job.store, questionId, answer);
+  return recordAnswer(store, questionId, answer);
 }
 
 // ---------------------------------------------------------------------------
@@ -306,6 +412,14 @@ export interface TripView {
   questions: Question[];
   /** renderPlan's output, once there is a profile and a match to render. */
   plan: string | null;
+  /**
+   * Place in the queue, 1-based, or null when this trip is not waiting.
+   *
+   * Computed from control state on every read rather than stored on the RUN
+   * record: a position is only true relative to the other trips, so a cached
+   * one is wrong the moment somebody ahead finishes.
+   */
+  queue_position: number | null;
 }
 
 /**
@@ -327,6 +441,15 @@ function openStore(tripId: string, stateDir: string, publishedDir = PUBLISHED_DI
   return undefined;
 }
 
+/**
+ * `interrupted` means trip state claims a run is in progress and nothing in
+ * this process is behind it.
+ *
+ * `queued` and `parked` are deliberately not that. Both are states where no job
+ * exists *by design* -- one has not started, the other gave up its turn -- and
+ * reporting them as interrupted would tell a visitor their run had died when it
+ * is sitting exactly where it should be.
+ */
 function statusOf(tripId: string, run: RunState | null): TripView['status'] {
   if (!run) return 'none';
   const inProgress = run.status === 'running' || run.status === 'awaiting_answer';
@@ -383,6 +506,7 @@ export function readTrip(
     trip_id: tripId,
     name: trip?.name ?? null,
     status,
+    queue_position: INVITE_MODE ? positionOf(readControl(), tripId) : null,
     run,
     written,
     legs,

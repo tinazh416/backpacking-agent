@@ -20,6 +20,8 @@ import { askUserToolShape, decisionToolShape, openStatementToolShape } from '../
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
 import { watchdog } from './watchdog.js';
+import { budgetFor, stoppedBy } from './limits.js';
+import type { StageLimits } from './limits.js';
 import { askUser, recordDecision, recordOpenStatement } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
 import { questionKey, tripPrefix } from '../store/keys.js';
@@ -62,6 +64,7 @@ export async function runL5(
   profile: ProfileEntry[],
   match: L4Output,
   asker?: Asker,
+  limits?: StageLimits,
 ): Promise<StageResult<L5Output>> {
   const report = renderPlan(store, tripId, profile, match);
 
@@ -255,7 +258,7 @@ export async function runL5(
 
   // Liveness guard: an unsettled query() used to hang the stage and let the
   // whole process exit 0 with nothing recorded. See watchdog.ts.
-  const dog = watchdog('L5');
+  const dog = watchdog('L5', undefined, limits?.signal);
   const run = query({
     prompt: task,
     options: {
@@ -285,7 +288,7 @@ export async function runL5(
       abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
-      maxBudgetUsd: MAX_BUDGET_USD,
+      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits),
     },
   });
 
@@ -311,6 +314,7 @@ export async function runL5(
     // skips the check below and reports a cause that explains nothing.
     // Replace it with the one that names the stage and the threshold.
     if (dog.wedged) throw dog.wedged;
+    if (limits?.signal?.aborted) throw stoppedBy(limits, 'L5');
     throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a

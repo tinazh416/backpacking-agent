@@ -50,6 +50,16 @@ export interface WebAskerOptions {
   deferAfterMs?: number;
   /** Injected by tests, which cannot wait five minutes. */
   now?: () => number;
+  /**
+   * The run's abort. Without it this loop outlives the run that started it.
+   *
+   * A stage aborted mid-question throws out of its `for await` and ends, but
+   * the tool handler is still awaiting this promise -- so the poll would go on
+   * forever, on a timer, reading a store for a run that no longer exists. The
+   * park path aborts a run precisely while it is waiting here, so that is not a
+   * corner case; it is the common one.
+   */
+  signal?: AbortSignal;
 }
 
 export interface WebAsker {
@@ -108,6 +118,14 @@ export function webAsker(store: TripStore, options: WebAskerOptions = {}): WebAs
 
     for (;;) {
       await sleep(pollMs);
+
+      // Checked first: a run that has been parked or abandoned must not record
+      // an answer that arrived in the same tick as its own abort.
+      if (options.signal?.aborted) {
+        throw options.signal.reason instanceof Error
+          ? options.signal.reason
+          : new Error(String(options.signal.reason ?? 'the run was stopped'));
+      }
 
       const record = store.get<Question>(key);
       if (settled(record)) {

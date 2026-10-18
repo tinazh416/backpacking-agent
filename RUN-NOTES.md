@@ -1208,10 +1208,143 @@ first draft of it tried to *inspect* the loaded module graph and silently always
 returned "clean" — a check that reads as authoritative and is not, which is the
 thing `src/tools/registry.ts` was deleted for.
 
-### What this does not do
+### What this did not yet do
 
-Still no access control, no spend cap, no queue, and a run still dies with the
-server process. Those are the next step and they are where the money is.
+No access control, no spend cap, no queue — the next step, and where the money
+is.
+
+## Invited visitors: codes, one slot, parking, and a cap that is actually hard
+
+### The worst case was $65, and that broke the design I had proposed
+
+The plan was to reserve each run's worst case against a $60 cap and settle from
+telemetry. The worst case was quoted as $25–30, from L1 $4 + L2 $18 + L3 $6 +
+L5 $4. That left out L6, which re-runs L3 and L5 up to `MAX_PASSES = 3` times:
+$3 + 3 × $10. The real ceiling is about **$65**, more than the whole cap, so a
+strict reservation would have let **zero** runs start.
+
+Two ways out, and only one of them keeps the cap meaningful:
+
+- Reserve an estimate and accept bounded overshoot. The bound is $65 per run, so
+  a $60 cap could end at $125. That is not a cap.
+- Give the run an envelope and reserve exactly that.
+
+So `RunOptions.budgetUsd` is a per-run envelope, checked between stages and
+handed to each stage as `min(stage ceiling, what is left)`. The reservation is
+the envelope, which makes it exact rather than conservative. The cost is that a
+run reaching its envelope stops early; the cost of not having one is that the
+cap is advisory.
+
+**What $60 buys, stated so it is not a surprise:** at `RUN_BUDGET_USD=20`, three
+runs can be reserved from an empty ledger. Real runs settle under the envelope,
+so the fourth and fifth often fit as well — `npm run codes -- list` prints the
+remaining figure and how many runs it covers.
+
+This is also why `StageLimits` exists rather than a module-level budget. A
+spend boundary read from ambient state is a second source of truth, which is
+what `src/tools/registry.ts` was deleted for. If a stage can spend, its caller
+hands it the limit.
+
+### Parking, and the thing it rests on
+
+A visitor who closes the tab on a question used to hold the only run slot until
+the server stopped. Now a run idle past ten minutes gives the slot back and the
+reservation with it, and keeps everything else: state on disk, question still
+pending, URL still working. Answering re-queues the trip.
+
+It **restarts from disk rather than continuing**, and that only works because of
+the property the previous commit turned up: `askUser` short-circuits on a
+`QUESTION#*` record that is already settled. The restarted run reaches the same
+question, finds it answered, and carries on. Nothing re-asks and nothing had to
+survive in memory.
+
+That was noticed as a side effect last time. It is now load-bearing, so it is
+tested on its own — no runner, no queue, just a store with an answered question
+and an `askUser` call that never reaches the asker.
+
+**A park settles as well as releasing.** Both halves matter and they fail in
+opposite directions: keeping the envelope lets one closed tab hold a third of
+the cap forever, and releasing without settling hands the same dollars out
+twice. The partial spend comes from `TELEMETRY#*`, which is the only durable
+record of it — the recorder writes on the failure path, so an aborted run has
+already recorded what it cost by the time the park reads it.
+
+Two clocks, and the wall clock wins. Ten minutes idle parks; sixty minutes from
+first start abandons, whatever the run is doing. A backstop that defers to the
+gentler rule is not a backstop, so the wall clock is checked first.
+
+### Three defects found while building it
+
+1. **The asker's poll loop outlived the run.** Aborting a stage mid-question
+   makes the stage throw out of its `for await`, but the tool handler is still
+   awaiting the asker's promise — so the poll would have gone on forever, on a
+   timer, reading a store for a run that no longer existed. Parking aborts a run
+   *precisely while it is waiting there*, so this was not a corner case; it was
+   the common one. The asker takes the signal now.
+
+2. **`startRun` refused its own queued trip.** The duplicate guard was
+   `existsSync(state/<id>.json)`, and a queued trip has a RUN record on disk
+   before it ever starts — so every gated run was refused and nothing ran. The
+   guard is the itinerary now, which is what it was always protecting: META, LEG
+   and DAY are write-once.
+
+3. **Resume was inferred from the itinerary and was wrong for L1.** A run parked
+   during L1 has no META, so it looked like a first attempt. The runner already
+   knows better: a queue entry with `started_at` has been tried before. The
+   itinerary says what state exists; the queue says whether this is a retry, and
+   those are different questions.
+
+### Codes: claimed at submit, consumed at start
+
+Only a SHA-256 is stored; the plaintext is printed once by `npm run codes --
+mint` and never written down. A leaked volume yields no working codes.
+
+The two-step is what makes a restart survivable. A code is **claimed** when a
+trip is submitted, so two queued runs cannot share one, and **consumed** when a
+run actually starts. A queued run the container killed leaves its code unburned
+and `reconcileOnBoot` releases the claim — the visitor did not cause the restart
+and should not lose their one go to it. A run that was *running* keeps its code
+burned, because it ran.
+
+### One instance, asserted rather than assumed
+
+The slot, the codes and the ledger are variables in one process behind a JSON
+file. Two replicas would each believe they held all three. There is no way to
+make that safe here, so a second instance refuses to serve:
+
+    SECOND REPLICA -> 503
+    Another instance (pid 5452, started ...) was alive ... Scale this service
+    to one replica. If this is a restart and the old instance is definitely
+    gone, set CONTROL_TAKEOVER=1 once.
+
+Freshness is the only evidence available — there is no way to ask another
+container whether it is alive — so a heartbeat newer than 90s is taken as live.
+A restart inside that window looks like a second instance, which is why the
+refusal names the override instead of leaving someone to guess.
+
+### Where each limit is enforced, since that was the question
+
+| | Where | Why there |
+|---|---|---|
+| Trip too big, obvious | On the text, at submit | Costs nothing to refuse "6 months" |
+| Trip too big, real | After L1, before L2 | Legs are not known before L1; L2 is where the money is |
+| Budget, fast refusal | At submit | Queueing behind a spent budget is worse than being told |
+| Budget, authoritative | Immediately before the run starts | The ledger moves while a run is queued |
+| Budget, per stage | `min(stage ceiling, envelope left)` | Bounds the overshoot to one stage |
+| Code | Claimed at submit, consumed at start | A restart must not burn a code that never ran |
+
+Verified against a running server: no code → 403, unknown code → 403, "6
+months" → 400 before anything was paid for, missing elicitation → 400 naming
+the two questions. After all four, `codes list` showed both codes unused and
+`$0.00` spent — nothing was claimed by a run that never happened.
+
+### What this still does not do
+
+A run does not survive the process: the pipeline runs inside the web server, so
+a restart parks everything in flight rather than continuing it. That is now a
+choice rather than a limitation — there is no mid-stage checkpoint, so resuming
+a run halfway through L2 would pay for it twice — but it is the remaining half
+of blocker 1 above.
 
 ## Next
 

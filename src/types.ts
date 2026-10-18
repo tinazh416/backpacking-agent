@@ -593,13 +593,33 @@ export interface PendingQuestion {
  * Not a planning input. No stage reads it, and it says nothing about the trip.
  */
 export interface RunState {
-  status: 'running' | 'awaiting_answer' | 'done' | 'failed';
+  /**
+   * `queued`: submitted, waiting for the run slot. `parked`: it asked something
+   * nobody answered in time, so it gave the slot back. A parked run is not a
+   * failed one -- its state is on disk, the question is still pending, and an
+   * answer re-queues it.
+   */
+  status: 'queued' | 'running' | 'awaiting_answer' | 'parked' | 'done' | 'failed';
   /** The stage in progress. Null before L1 starts and once the run has ended. */
   stage: RunStage | null;
   pending: PendingQuestion | null;
   started_at: string;
   updated_at: string;
   error?: string;
+  /**
+   * What the person should be told about the status, in their words rather than
+   * ours: their place in the queue, why it parked, why it will not resume.
+   */
+  note?: string;
+  /**
+   * The description the run was started from.
+   *
+   * Bookkeeping like the rest of this record, and here so a run that is resumed
+   * after a park or a restart has the text without the request that carried it.
+   * L1 short-circuits on an existing itinerary, but a run parked before L1
+   * finished has no itinerary to short-circuit on.
+   */
+  trip_text?: string;
   /** What L5 said at the end, in its own words. */
   narrative?: string;
 }

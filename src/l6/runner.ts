@@ -13,11 +13,19 @@ import { runL3 } from '../stages/l3.js';
 import { runL4 } from '../stages/l4.js';
 import type { ReplanStage } from './invalidate.js';
 import type { StageRunner } from '../stages/l6.js';
+import type { StageLimits } from '../stages/limits.js';
 
 export function makeReplanRunner(
   store: TripStore,
   tripId: string,
   fallbackProfile: ProfileEntry[],
+  /**
+   * Passed through to the stages L6 re-runs. Without it a re-plan is the one
+   * place the run's envelope does not reach: three passes of L3 and L5 is $30
+   * of ceiling on top of a pipeline that has already spent, which is most of
+   * the reason a per-stage ceiling is not a per-run one.
+   */
+  limits?: StageLimits,
 ): StageRunner {
   return async (stages: ReplanStage[]) => {
     const done: string[] = [];
@@ -27,7 +35,7 @@ export function makeReplanRunner(
     // it means adding records under a new as_of -- a refresh, which is what
     // scripts/resume.ts exists for, not something a re-plan does silently.
     if (stages.includes('L3')) {
-      profile = (await runL3(store, tripId)).output;
+      profile = (await runL3(store, tripId, limits)).output;
       done.push(`L3: ${profile.length} entries`);
     }
     if (stages.includes('L4')) {

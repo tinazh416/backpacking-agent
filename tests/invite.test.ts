@@ -1,0 +1,431 @@
+/**
+ * Invited visitors: codes, the single run slot, parking, and the spend cap.
+ *
+ * The load-bearing test here is the first one. Parking works by tearing a run
+ * down and starting it again from disk, and the only reason that is not a
+ * disaster is that `askUser` short-circuits on a QUESTION record that is
+ * already settled -- so the restarted run reaches the same question, finds it
+ * answered, and carries on. That is leaned on deliberately, so it is tested
+ * directly rather than inferred from a parked run eventually finishing.
+ *
+ * No stage runs. The pipeline is replaced with a function that asks and writes
+ * the way one would, and that honours the abort the way an aborted `query()`
+ * would.
+ */
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { REQUIRED_ELICITATIONS } from '../src/elicitations.js';
+import type { RunOptions, RunOutcome } from '../src/orchestrator.js';
+import { questionKey, runKey, telemetryKey } from '../src/store/keys.js';
+import { TripStore } from '../src/store/store.js';
+import { askUser } from '../src/tools/handlers.js';
+import type { Question, RunState } from '../src/types.js';
+import {
+  claimInstance,
+  findCode,
+  mintCodes,
+  mutate,
+  positionOf,
+  queueEntry,
+  readControl,
+  releaseInstance,
+  settle,
+  spend,
+} from '../src/web/control.js';
+import { startRun } from '../src/web/jobs.js';
+import { postAnswer } from '../src/web/jobs.js';
+import {
+  configureRunner,
+  obviouslyTooBig,
+  reconcileOnBoot,
+  resetRunner,
+  resumeAfterAnswer,
+  scaleRefusal,
+  submit,
+  tick,
+} from '../src/web/runner.js';
+
+let stateDir: string;
+let controlDir: string;
+
+beforeEach(() => {
+  stateDir = mkdtempSync(join(tmpdir(), 'invite-state-'));
+  controlDir = mkdtempSync(join(tmpdir(), 'invite-control-'));
+});
+afterEach(() => {
+  resetRunner();
+  releaseInstance(controlDir);
+  rmSync(stateDir, { recursive: true, force: true });
+  rmSync(controlDir, { recursive: true, force: true });
+});
+
+const ELICITED = Object.fromEntries(REQUIRED_ELICITATIONS.map((r) => [r.id, `answer to ${r.id}`]));
+
+function question(id: string, deferrable = false) {
+  return {
+    question_id: id,
+    question: `What about ${id}?`,
+    finding: `Research could not settle ${id}.`,
+    what_it_changes: 'How many to carry.',
+    deferrable,
+  };
+}
+
+function runState(tripId: string): RunState | undefined {
+  return new TripStore(tripId, stateDir).get<RunState>(runKey(tripId));
+}
+
+async function until(what: string, predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 2));
+  }
+}
+
+/** Records what a run cost, the way the recorder does, so parking can settle it. */
+function recordCost(store: TripStore, costUsd: number, at = new Date().toISOString()): void {
+  store.put(
+    telemetryKey(store.tripId, at),
+    { run_id: at, trip_id: store.tripId, cost_usd: costUsd, stages: [] },
+    'run',
+  );
+  store.flush();
+}
+
+/**
+ * Wire the runner to a fake pipeline.
+ *
+ * The fake honours `opts.signal` the way a real stage does: an abort while it
+ * is waiting on the asker throws, because that is exactly what parking does to
+ * a run and the whole design depends on it ending rather than carrying on.
+ */
+function harness(fake: (opts: RunOptions) => Promise<RunOutcome>) {
+  const launched: { tripId: string; resume: boolean }[] = [];
+  configureRunner({
+    stateDir,
+    controlDir,
+    launch: (request) => {
+      launched.push({ tripId: request.tripId, resume: request.resume });
+      return startRun(request.tripId, request.tripText, {
+        stateDir,
+        resume: request.resume,
+        signal: request.signal,
+        budgetUsd: request.budgetUsd,
+        checkScale: request.checkScale,
+        onEnd: request.onEnd,
+        run: fake as unknown as NonNullable<Parameters<typeof startRun>[2]>['run'],
+      });
+    },
+  });
+  return launched;
+}
+
+const outcome = (narrative = '') =>
+  ({ l5: { narrative }, telemetry: { cost_usd: 0 } }) as unknown as RunOutcome;
+
+describe('parking, and the property it rests on', () => {
+  it('an answer written for a run that died is picked up, not re-asked', async () => {
+    // The mechanism, on its own, with no runner and no queue around it.
+    const store = new TripStore('dead-run', stateDir);
+    let asked = 0;
+    const asker = async () => {
+      asked += 1;
+      return 'should never be reached';
+    };
+
+    // What the first attempt left behind: the question, answered on disk.
+    store.put(
+      questionKey('dead-run', 'ski-pass'),
+      {
+        question_id: 'ski-pass',
+        asked: 'What about ski-pass?',
+        status: 'answered',
+        answer: 'The lift pass is included.',
+        asked_at: new Date().toISOString(),
+      } satisfies Question,
+      'web',
+    );
+    store.flush();
+
+    const result = await askUser(store, 'dead-run', question('ski-pass'), asker, 'L5');
+    expect(result).toMatchObject({ ok: true, answer: 'The lift pass is included.' });
+    expect(asked).toBe(0);
+  });
+
+  it('parks an unanswered run, releases the slot and the reservation, and settles what it spent', async () => {
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L5');
+      recordCost(opts.store!, 4.25);
+      await opts.asker(question('ski-pass'));
+      return outcome('finished');
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+
+    expect(
+      submit({ code: code!, tripId: 'visitor-a', tripText: 'A week in Lisbon.', elicited: ELICITED }),
+    ).toMatchObject({ ok: true });
+    await until('the question', () => runState('visitor-a')?.status === 'awaiting_answer');
+
+    // Mid-run: the slot is taken and the envelope is held.
+    expect(spend(readControl(controlDir)).reserved_usd).toBeGreaterThan(0);
+
+    // Ten minutes later, with nobody having answered.
+    expect(tick(Date.now() + 11 * 60_000, 10 * 60_000)).toBe('parked');
+    await until('the park to settle', () => runState('visitor-a')?.status === 'parked');
+
+    const state = readControl(controlDir);
+    expect(queueEntry(state, 'visitor-a')?.status).toBe('parked');
+    // The reservation is gone, and what it actually spent is not.
+    expect(spend(state).reserved_usd).toBe(0);
+    expect(spend(state).settled_usd).toBeCloseTo(4.25, 2);
+    // The question is still on the page. Parking is not failing.
+    expect(runState('visitor-a')?.pending?.question_id).toBe('ski-pass');
+    expect(runState('visitor-a')?.note).toContain('Answer below');
+  });
+
+  it('resumes from stored state when the answer arrives, and does not re-ask', async () => {
+    let attempts = 0;
+    const seen: (string | null)[] = [];
+    const run = async (opts: RunOptions) => {
+      attempts += 1;
+      opts.onStage?.('L5');
+      recordCost(opts.store!, 4.25);
+      // Goes through askUser, so the short-circuit is in the path under test
+      // rather than mocked around.
+      const r = await askUser(opts.store!, 'visitor-a', question('ski-pass'), opts.asker, 'L5');
+      seen.push(r.answer ?? null);
+      return outcome('finished');
+    };
+    const launched = harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'A week in Lisbon.', elicited: ELICITED });
+    await until('the question', () => runState('visitor-a')?.status === 'awaiting_answer');
+
+    tick(Date.now() + 11 * 60_000, 10 * 60_000);
+    await until('the park', () => runState('visitor-a')?.status === 'parked');
+    expect(attempts).toBe(1);
+
+    // The visitor comes back and answers. The run is not in the process any
+    // more, so this writes to disk and re-queues the trip.
+    expect(postAnswer('visitor-a', 'ski-pass', 'The lift pass is included.', stateDir)).toEqual({
+      ok: true,
+    });
+    expect(resumeAfterAnswer('visitor-a')).toEqual({ ok: true });
+
+    await until('the resumed run to finish', () => runState('visitor-a')?.status === 'done');
+    expect(attempts).toBe(2);
+    // Started again, and told it was a resume.
+    expect(launched.map((l) => l.resume)).toEqual([false, true]);
+    // The second attempt never put the question: it found it answered.
+    expect(seen).toEqual(['The lift pass is included.']);
+    expect(runState('visitor-a')?.pending).toBeNull();
+  });
+
+  it('stays parked and says so when the budget is spent by the time the answer arrives', async () => {
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L5');
+      recordCost(opts.store!, 4);
+      await opts.asker(question('ski-pass'));
+      return outcome();
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'A week in Lisbon.', elicited: ELICITED });
+    await until('the question', () => runState('visitor-a')?.status === 'awaiting_answer');
+    tick(Date.now() + 11 * 60_000, 10 * 60_000);
+    await until('the park', () => runState('visitor-a')?.status === 'parked');
+
+    // The operator's budget goes while it is parked.
+    const store = new TripStore('visitor-a', stateDir);
+    recordCost(store, 59.5, '2026-01-01T00:00:00.000Z');
+    // Settle it the way a finished run would, so the ledger sees the spend.
+    mutate((s) => settle(s, 'visitor-a', 59.5), controlDir);
+
+    postAnswer('visitor-a', 'ski-pass', 'included', stateDir);
+    const resumed = resumeAfterAnswer('visitor-a');
+    expect(resumed.ok).toBe(false);
+    expect((resumed as { error: string }).error).toContain('demo budget is spent');
+
+    expect(runState('visitor-a')?.status).toBe('parked');
+    expect(runState('visitor-a')?.note).toContain('Your answer is saved');
+    // The answer is kept, so raising the budget is all it takes.
+    expect(
+      new TripStore('visitor-a', stateDir).get<Question>(questionKey('visitor-a', 'ski-pass')),
+    ).toMatchObject({ status: 'answered', answer: 'included' });
+  });
+
+  it('abandons a run past its wall clock, whatever it is doing', async () => {
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L2');
+      recordCost(opts.store!, 9);
+      await new Promise((r) => setTimeout(r, 50));
+      if (opts.signal?.aborted) throw opts.signal.reason;
+      return outcome();
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'A week in Lisbon.', elicited: ELICITED });
+    await until('the run to start', () => runState('visitor-a')?.status === 'running');
+
+    expect(tick(Date.now() + 61 * 60_000, 10 * 60_000, 60 * 60_000)).toBe('abandoned');
+    await until('the run to end', () => (runState('visitor-a')?.error ?? '').length > 0);
+
+    const state = readControl(controlDir);
+    // Abandoned is over: out of the queue, not parked, and what it spent settled.
+    expect(queueEntry(state, 'visitor-a')).toBeUndefined();
+    expect(spend(state).reserved_usd).toBe(0);
+    expect(spend(state).settled_usd).toBeCloseTo(9, 2);
+    expect(runState('visitor-a')?.error).toContain('60-minute limit');
+  });
+});
+
+describe('codes', () => {
+  it('is consumed when the run starts, not when the trip is submitted', async () => {
+    let release: (() => void) | undefined;
+    const run = async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return outcome();
+    };
+    harness(run);
+    const [first, second] = mintCodes(2, 'test', controlDir);
+
+    submit({ code: first!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to start', () => runState('visitor-a')?.status === 'running');
+    expect(findCode(readControl(controlDir), first!)?.consumed_at).toBeDefined();
+
+    // The second visitor queues behind the first; their code is claimed but
+    // not yet burned, because their run has not started.
+    submit({ code: second!, tripId: 'visitor-b', tripText: 'Porto.', elicited: ELICITED });
+    const state = readControl(controlDir);
+    expect(findCode(state, second!)?.claimed_by).toBe('visitor-b');
+    expect(findCode(state, second!)?.consumed_at).toBeUndefined();
+    expect(positionOf(state, 'visitor-b')).toBe(1);
+    expect(runState('visitor-b')?.status).toBe('queued');
+
+    release?.();
+    await until('the second run to start', () => runState('visitor-b')?.status !== 'queued');
+  });
+
+  it('refuses a code that is unknown, used, or already waiting on a run', async () => {
+    harness(async () => outcome());
+    const [code] = mintCodes(1, 'test', controlDir);
+
+    expect(
+      submit({ code: 'not-a-real-code', tripId: 'x', tripText: 'Lisbon.', elicited: ELICITED }),
+    ).toMatchObject({ ok: false, status: 403 });
+
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to finish', () => runState('visitor-a')?.status === 'done');
+
+    expect(
+      submit({ code: code!, tripId: 'visitor-b', tripText: 'Porto.', elicited: ELICITED }),
+    ).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it('leaves a queued code unburned when a restart takes the run away', async () => {
+    let release: (() => void) | undefined;
+    harness(async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return outcome();
+    });
+    const [first, second] = mintCodes(2, 'test', controlDir);
+    submit({ code: first!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to start', () => runState('visitor-a')?.status === 'running');
+    submit({ code: second!, tripId: 'visitor-b', tripText: 'Porto.', elicited: ELICITED });
+
+    // The container goes away and comes back.
+    resetRunner();
+    harness(async () => outcome());
+    const parked = reconcileOnBoot();
+
+    const state = readControl(controlDir);
+    // The one that was running is parked, and its code stays burned: it ran.
+    expect(parked).toEqual(['visitor-a']);
+    expect(findCode(state, first!)?.consumed_at).toBeDefined();
+    expect(runState('visitor-a')?.status).toBe('parked');
+    // The one that never started keeps its code and its go.
+    expect(findCode(state, second!)?.consumed_at).toBeUndefined();
+    expect(findCode(state, second!)?.claimed_by).toBeUndefined();
+    expect(queueEntry(state, 'visitor-b')).toBeUndefined();
+    expect(spend(state).reserved_usd).toBe(0);
+    release?.();
+  });
+});
+
+describe('the spend cap', () => {
+  it('refuses a submission once the remaining budget cannot cover a run', () => {
+    harness(async () => outcome());
+    const [code] = mintCodes(1, 'test', controlDir);
+    // Spend almost all of it.
+    recordCost(new TripStore('earlier', stateDir), 55);
+    mutate((s) => settle(s, 'earlier', 55), controlDir);
+
+    const refused = submit({
+      code: code!,
+      tripId: 'visitor-a',
+      tripText: 'Lisbon.',
+      elicited: ELICITED,
+    });
+    expect(refused).toMatchObject({ ok: false, status: 503 });
+    expect((refused as { error: string }).error).toContain('demo budget is spent');
+    // The code was not claimed by a run that never happened.
+    expect(findCode(readControl(controlDir), code!)?.claimed_by).toBeUndefined();
+  });
+});
+
+describe('trip size', () => {
+  it('refuses after L1, where the legs are known, and before L2', () => {
+    expect(scaleRefusal({ legs: 2, days: 10 })).toBeNull();
+    expect(scaleRefusal({ legs: 9, days: 10 })).toContain('9 legs');
+    expect(scaleRefusal({ legs: 9, days: 10 })).toContain('twice per leg');
+    expect(scaleRefusal({ legs: 2, days: 90 })).toContain('90 days');
+  });
+
+  it('catches the obvious case off the text, before L1 is paid for', () => {
+    expect(obviouslyTooBig('Six weeks in France, mostly Annecy.')).toBeNull();
+    expect(obviouslyTooBig('I am going away for 6 months.')).toContain('6 months');
+    expect(obviouslyTooBig('A 1 month trip')).toBeNull();
+  });
+});
+
+describe('one instance', () => {
+  it('refuses to start when another instance is alive, and names the override', () => {
+    expect(claimInstance(controlDir)).not.toBeNull();
+    releaseInstance(controlDir);
+
+    // A live-looking instance left by somebody else.
+    mutate((s) => {
+      s.instance = {
+        id: 'someone-else',
+        pid: 999,
+        started_at: new Date().toISOString(),
+        heartbeat_at: new Date().toISOString(),
+      };
+    }, controlDir);
+
+    expect(() => claimInstance(controlDir)).toThrow(/one replica/);
+    expect(() => claimInstance(controlDir)).toThrow(/CONTROL_TAKEOVER/);
+  });
+
+  it('takes over from an instance whose heartbeat has gone stale', () => {
+    mutate((s) => {
+      s.instance = {
+        id: 'long-gone',
+        pid: 999,
+        started_at: new Date(Date.now() - 600_000).toISOString(),
+        heartbeat_at: new Date(Date.now() - 300_000).toISOString(),
+      };
+    }, controlDir);
+
+    expect(claimInstance(controlDir)?.pid).toBe(process.pid);
+  });
+});

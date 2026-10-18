@@ -23,8 +23,10 @@ import { runL6 } from './stages/l6.js';
 import type { L6Output } from './stages/l6.js';
 import { makeReplanRunner } from './l6/runner.js';
 import { RunRecorder } from './telemetry.js';
-import { isLegKey, legsPrefix } from './store/keys.js';
-import type { RunStage, RunTelemetry } from './types.js';
+import { isLegKey, legsPrefix, profileKey } from './store/keys.js';
+import type { ProfileEntry, RunStage, RunTelemetry } from './types.js';
+import type { StageLimits } from './stages/limits.js';
+import { stoppedBy } from './stages/limits.js';
 
 export interface RunOptions {
   tripText: string;
@@ -42,6 +44,64 @@ export interface RunOptions {
   onStage?: (stage: RunStage) => void;
   /** Recorded on the run record, so two runs can be told apart by their input. */
   fixture?: string;
+  /**
+   * Stops the run. Parking one nobody is answering, abandoning one past its
+   * wall-clock cap, shutting the server down -- all the same from in here.
+   *
+   * It reaches every stage, including the ones L6 re-runs. A stage aborted this
+   * way throws StageAborted, which a caller can tell from a failure.
+   */
+  signal?: AbortSignal;
+  /**
+   * Everything this run may spend, across every stage and every re-plan pass.
+   *
+   * Each stage has its own ceiling, which stops one prompt becoming an
+   * unbounded run. This is the other direction: it stops one run becoming an
+   * unbounded month. It is needed because the per-stage ceilings do not add up
+   * to anything usable -- L6 re-runs L3 and L5 up to MAX_PASSES times, so the
+   * sum of the ceilings is about $65, more than a demo budget would be.
+   *
+   * Checked between stages, and handed to each stage as the lower of it and the
+   * stage's own ceiling, so an overshoot is bounded by one stage rather than by
+   * the whole pipeline.
+   */
+  budgetUsd?: number;
+  /**
+   * Pick up trip state that already exists instead of starting over.
+   *
+   * L1 already returns what is on disk when META exists. This additionally
+   * stops L2 re-researching legs that have findings -- the expensive one, and a
+   * refresh rather than a resume -- and skips L3 when a profile is stored.
+   *
+   * Off by default, so nothing about a terminal run changes.
+   */
+  resume?: boolean;
+  /**
+   * A limit on the size of trip the caller is willing to plan, applied once the
+   * itinerary exists and before research starts.
+   *
+   * It is here rather than in a stage because it is not a planning rule: it is
+   * whoever is paying deciding how much they will pay. Return a reason to
+   * refuse, or null to continue. After L1 because legs and days are not known
+   * before it; before L2 because L2 is where the money is.
+   */
+  checkScale?: (size: { legs: number; days: number }) => string | null;
+}
+
+/** A run refused for being bigger than the caller is willing to pay for. */
+export class TripTooLarge extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'TripTooLarge';
+  }
+}
+
+/** A run stopped because its own envelope ran out, not the stage's. */
+export class BudgetSpent extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BudgetSpent';
+  }
 }
 
 export interface RunOutcome {
@@ -84,16 +144,54 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
     store,
   });
 
+  // What every stage is allowed to do. The remaining budget is a function, not
+  // a number, so a stage L6 re-runs reads the figure as it is then rather than
+  // as it was when the pipeline started.
+  const limits: StageLimits = {
+    signal: opts.signal,
+    ...(opts.budgetUsd === undefined
+      ? {}
+      : { remainingUsd: () => opts.budgetUsd! - recorder.spentUsd() }),
+  };
+
+  /**
+   * Between stages: stop before paying for the next one.
+   *
+   * Each stage already refuses to exceed what is left, so this is about the run
+   * rather than the stage. There is no point starting L5 with four cents of
+   * envelope, and a signal that fired while L3 was finishing should not be
+   * discovered by L5 spending first.
+   */
+  const checkpoint = (next: RunStage): void => {
+    if (opts.signal?.aborted) throw stoppedBy(limits, next);
+    if (opts.budgetUsd !== undefined) {
+      const spent = recorder.spentUsd();
+      if (opts.budgetUsd - spent <= 0) {
+        throw new BudgetSpent(
+          `the run's budget of $${opts.budgetUsd.toFixed(2)} is spent ($${spent.toFixed(2)} used); stopping before ${next}`,
+        );
+      }
+    }
+  };
+
   opts.onStage?.('L1');
   console.log('\n[L1] extract legs and days -- real, one constrained call plus elicitation');
   const l1 = await recorder.around(
     'L1',
-    () => runL1(store, opts.tripText, tripId, opts.asker),
+    () => runL1(store, opts.tripText, tripId, opts.asker, limits),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
   keyCount += l1.keysWritten.length;
   console.log(`  ${l1.output.legs.length} legs, ${l1.output.days.length} days`);
   store.flush();
+
+  // After L1, the first point the size is known; before L2, where the money is.
+  const refusal = opts.checkScale?.({
+    legs: l1.output.legs.length,
+    days: l1.output.days.length,
+  });
+  if (refusal) throw new TripTooLarge(refusal);
+  checkpoint('L2');
 
   // L2.0 and L2.1 do not depend on each other's results, so they are issued
   // together, and each fans out across all legs at once.
@@ -101,21 +199,32 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   console.log('\n[L2] research, both branches concurrent, fanned out across legs');
   const [attire, logistics] = await recorder.around(
     'L2',
-    () => runL2(store, tripId),
+    () => runL2(store, tripId, limits, { skipResearched: opts.resume === true }),
     ([a, b]) => ({ calls: [...(a.calls ?? []), ...(b.calls ?? [])], stubbed: a.stubbed }),
   );
   keyCount += attire.keysWritten.length + logistics.keysWritten.length;
   store.flush();
 
   // L3 waits for both branches. This one must stay sequential.
+  checkpoint('L3');
   opts.onStage?.('L3');
-  console.log('\n[L3] attire profile from research, net of supplied equipment');
-  const l3 = await recorder.around(
-    'L3',
-    () => runL3(store, tripId),
-    (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
-  );
-  keyCount += l3.keysWritten.length;
+  // A resumed run reuses a profile already on disk: L3 is the second most
+  // expensive stage, and nothing upstream of it has changed.
+  const stored = opts.resume === true ? store.get<ProfileEntry[]>(profileKey(tripId)) : undefined;
+  let profile: ProfileEntry[];
+  if (stored) {
+    console.log(`\n[L3] skipped, reusing ${stored.length} stored entries`);
+    profile = stored;
+  } else {
+    console.log('\n[L3] attire profile from research, net of supplied equipment');
+    const l3 = await recorder.around(
+      'L3',
+      () => runL3(store, tripId, limits),
+      (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
+    );
+    keyCount += l3.keysWritten.length;
+    profile = l3.output;
+  }
   store.flush();
 
   opts.onStage?.('L4');
@@ -124,17 +233,18 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   // indistinguishable from a stage that failed to do anything.
   const l4 = await recorder.around(
     'L4',
-    () => runL4(store, tripId, l3.output),
+    () => runL4(store, tripId, profile),
     (r) => ({ stubbed: r.stubbed }),
   );
   keyCount += l4.keysWritten.length;
   store.flush();
 
+  checkpoint('L5');
   opts.onStage?.('L5');
   console.log('\n[L5] present and iterate');
   const l5 = await recorder.around(
     'L5',
-    () => runL5(store, tripId, l3.output, l4.output, opts.asker),
+    () => runL5(store, tripId, profile, l4.output, opts.asker, limits),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
   keyCount += l5.keysWritten.length;
@@ -142,12 +252,19 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
 
   // L6 runs the pipeline rather than sitting inside it. It only has something
   // to react to if the traveller actually answered something.
+  checkpoint('L6');
   opts.onStage?.('L6');
   console.log('\n[L6] re-plan: what did those answers invalidate?');
   const l6 = await recorder.around(
     'L6',
     () =>
-      runL6(store, tripId, l5.output.answers, makeReplanRunner(store, tripId, l3.output)),
+      runL6(
+        store,
+        tripId,
+        l5.output.answers,
+        makeReplanRunner(store, tripId, profile, limits),
+        limits,
+      ),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
 

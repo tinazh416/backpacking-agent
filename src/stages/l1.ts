@@ -23,6 +23,8 @@ import { askUserToolShape, itineraryToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
 import { watchdog } from './watchdog.js';
+import { budgetFor, stoppedBy } from './limits.js';
+import type { StageLimits } from './limits.js';
 import { REQUIRED_ELICITATIONS, askUser, writeItinerary } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legsPrefix, metaKey, questionKey } from '../store/keys.js';
@@ -167,6 +169,7 @@ export async function runL1(
   tripText: string,
   tripId: string = TRIP_ID,
   asker?: Asker,
+  limits?: StageLimits,
 ): Promise<StageResult<Itinerary>> {
   if (!asker) {
     throw new Error(
@@ -245,7 +248,7 @@ export async function runL1(
   const today = new Date().toISOString().slice(0, 10);
   // Liveness guard: an unsettled query() used to hang the stage and let the
   // whole process exit 0 with nothing recorded. See watchdog.ts.
-  const dog = watchdog('L1');
+  const dog = watchdog('L1', undefined, limits?.signal);
   const run = query({
     prompt: buildTask(store, tripText, tripId, today),
     options: {
@@ -272,7 +275,7 @@ export async function runL1(
       abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
-      maxBudgetUsd: MAX_BUDGET_USD,
+      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits),
     },
   });
 
@@ -299,6 +302,9 @@ export async function runL1(
     // skips the check below and reports a cause that explains nothing.
     // Replace it with the one that names the stage and the threshold.
     if (dog.wedged) throw dog.wedged;
+    // Before the generic rethrow: the caller stopping the run is not a failure
+    // of the run, and only the reason it set can say which it was.
+    if (limits?.signal?.aborted) throw stoppedBy(limits, 'L1');
     throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a

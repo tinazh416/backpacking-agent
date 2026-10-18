@@ -97,6 +97,20 @@ L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, 
 
 **A watcher shares the run's store.** `runPipeline` takes `store` for this. A second `TripStore` on the same trip flushes its own copy of the records over the first one's.
 
+**A parked run is not a failed one.** A run idle past `PARK_AFTER_MS` gives back the global run slot *and its budget reservation*, and keeps everything else: state on disk, question still pending, URL still working. An answer re-queues it and it restarts from disk. Do not make parking clear the pending question, and do not report it as `interrupted` — a visitor told their run died when it is sitting exactly where it should be will not come back.
+
+**Parking rests on `askUser`'s short-circuit, deliberately.** A resumed run reaches the same question, finds the `QUESTION#*` record already settled, and carries on without asking. That is the only reason tearing a run down and restarting it is affordable, so it is load-bearing rather than incidental: `tests/invite.test.ts` tests it on its own, with no runner around it. The same mechanism recovers a run a restart killed.
+
+**A parked run releases its reservation and settles what it spent.** Both halves. Keeping the envelope would let one closed tab hold a third of the cap forever and the demo would stop working with nothing visibly broken; releasing it without settling would hand the same dollars out twice. Settling reads `TELEMETRY#*`, because the recorder writes it on the failure path too and nothing else kept the number.
+
+**The per-run envelope is what makes the cap hard.** The per-stage ceilings sum to about $65 — L6 re-runs L3 and L5 up to `MAX_PASSES` times — which is more than the whole demo budget, so reserving the true worst case would let no run start. Instead a run gets `RUN_BUDGET_USD`, checked between stages and passed to each stage as the lower of it and the stage's own ceiling, and the reservation is exactly that. If you add a stage, give it `StageLimits` or it is outside the envelope.
+
+**`CONTROL_DIR` is one switch for the whole gate.** Set, and codes, the queue and the cap are all on. Unset, none of them are and the app behaves as it always has. Do not add a half-gated mode: it reads as protected and is not.
+
+**Control state moves under one synchronous write.** Consuming a code, reserving budget and taking the run slot are one transition. `mutate()` reads, applies and writes with no `await` inside — an await in that window is exactly how two visitors spend one code, and it would be invisible until it happened.
+
+**Two instances cannot share this.** The slot, the codes and the ledger are variables in one process behind a JSON file. A second instance refuses to start rather than running wrong. If you make the deployment scale, this design is gone, not strained.
+
 **`PUBLISHED_DIR` is the isolation boundary.** Unset, there is one state directory and the home page lists all of it. Set, the catalogue is that directory alone, visitor trips live in `STATE_DIR` and are reachable only by their own URL, and nothing constructs a writable store over the published one. Trip ids carry random bytes because with no accounts the URL *is* the capability — a readable slug alone made `/trips/paris-trip` guessable. Keep the guarantee in the layout: do not add a route that lists `STATE_DIR`, and do not widen `openStore` to write to the published directory.
 
 **The plan view is `renderPlan`.** Do not rebuild the plan as components from `MATCH`: that is a second composition of the same plan, and L5 is asking questions about the first one.

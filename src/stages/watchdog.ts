@@ -37,6 +37,8 @@
  * because we are the ones waiting.
  */
 
+import { StageAborted } from './limits.js';
+
 /** The reason attached to an abort, so a stage can tell it from any other failure. */
 export class StageWedged extends Error {
   constructor(label: string, idleMs: number) {
@@ -107,7 +109,18 @@ export interface Watchdog {
   readonly maxGapMs: number;
 }
 
-export function watchdog(label: string, idleMs: number = IDLE_TIMEOUT_MS): Watchdog {
+export function watchdog(
+  label: string,
+  idleMs: number = IDLE_TIMEOUT_MS,
+  /**
+   * The caller's own reason to stop: a run being parked, abandoned past its
+   * wall-clock cap, or a server shutting down. Routed through the same
+   * controller as the guard because `query()` takes one controller, and because
+   * every stage's abort handling is already written around it — a second
+   * mechanism would be a second thing to get right in five places.
+   */
+  external?: AbortSignal,
+): Watchdog {
   let timer: NodeJS.Timeout | undefined;
   let paused = 0;
   let stopped = false;
@@ -115,6 +128,14 @@ export function watchdog(label: string, idleMs: number = IDLE_TIMEOUT_MS): Watch
   let lastTick = Date.now();
   let maxGapMs = 0;
   const controller = new AbortController();
+
+  if (external) {
+    const relay = () => controller.abort(external.reason ?? new StageAborted(label, 'aborted'));
+    if (external.aborted) relay();
+    // `once` so a finished stage's controller is not held alive by a signal the
+    // next stage still uses.
+    else external.addEventListener('abort', relay, { once: true });
+  }
 
   const arm = () => {
     if (stopped || paused > 0) return;

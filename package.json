@@ -11,7 +11,8 @@
     "l2-leg": "tsx --env-file-if-exists=.env scripts/l2-leg.ts",
     "web": "next dev --webpack --hostname 127.0.0.1",
     "web:build": "next build --webpack",
-    "web:start": "next start --hostname 0.0.0.0"
+    "web:start": "next start --hostname 0.0.0.0",
+    "codes": "tsx scripts/codes.ts"
   },
   "repository": {
     "type": "git",

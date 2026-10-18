@@ -20,6 +20,8 @@ import { researchBatchToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
 import { watchdog } from './watchdog.js';
+import { stoppedBy } from './limits.js';
+import type { StageLimits } from './limits.js';
 import { writeResearch } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legKey, legsPrefix, metaKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
@@ -149,6 +151,7 @@ async function researchOneLeg(
   branch: Branch,
   today: string,
   budgetUsd: number,
+  limits?: StageLimits,
 ): Promise<{ value: LegResult; costUsd: number }> {
   const startedMs = Date.now();
   const days = daysOf(store, tripId, leg.leg_id);
@@ -190,7 +193,7 @@ async function researchOneLeg(
 
   // Liveness guard: an unsettled query() used to hang the stage and let the
   // whole process exit 0 with nothing recorded. See watchdog.ts.
-  const dog = watchdog(`${branch} ${leg.leg_id}`);
+  const dog = watchdog(`${branch} ${leg.leg_id}`, undefined, limits?.signal);
   const run = query({
     prompt:
       branch === 'L2.0'
@@ -263,6 +266,7 @@ async function researchOneLeg(
     // skips the check below and reports a cause that explains nothing.
     // Replace it with the one that names the stage and the threshold.
     if (dog.wedged) throw dog.wedged;
+    if (limits?.signal?.aborted) throw stoppedBy(limits, `${branch} ${leg.leg_id}`);
     throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a
@@ -329,9 +333,42 @@ export async function runL2Leg(
   return researchOneLeg(store, tripId, trip, leg, branch, today, LIMITS.perCallBudgetUsd);
 }
 
+/**
+ * The topic family each branch files its findings under. A topic is
+ * `family:subject`, and the family is the only thing that says which call
+ * produced a record -- the key does not carry the branch.
+ *
+ * Read off real state rather than assumed: L2.0 writes `conditions:*`, not
+ * `attire:*`, whatever the prompt file is called.
+ */
+const TOPIC_FAMILY: Record<Branch, string> = { 'L2.0': 'conditions', 'L2.1': 'logistics' };
+
+/** Whether a leg and branch already have a research record on file. */
+function hasResearch(store: TripStore, tripId: string, legId: string, branch: Branch): boolean {
+  // LEG # id # RESEARCH # topic # as_of
+  const prefix = `${legKey(tripId, legId)}#RESEARCH#`;
+  const family = `${TOPIC_FAMILY[branch]}:`;
+  return store.keys(prefix).some((k) => (k.split('#')[5] ?? '').startsWith(family));
+}
+
+export interface L2Options {
+  /**
+   * Skip a leg and branch that already has research on file.
+   *
+   * Research is append-only, so re-running it writes a second record under a
+   * later `as_of` -- a refresh, which is a deliberate act and the most
+   * expensive thing this pipeline does. A run that is being resumed after a
+   * park or a restart must not perform one by accident: it is picking up where
+   * it stopped, not asking the world again.
+   */
+  skipResearched?: boolean;
+}
+
 export async function runL2(
   store: TripStore,
   tripId: string,
+  limits?: StageLimits,
+  options: L2Options = {},
 ): Promise<[StageResult<LegResult[]>, StageResult<LegResult[]>]> {
   const trip = store.get<Trip>(metaKey(tripId));
   if (!trip) throw new Error('L2: no trip in state. L1 must run first.');
@@ -342,11 +379,23 @@ export async function runL2(
 
   // Both branches and every leg go into one pool, so L2.0 and L2.1 are genuinely
   // concurrent rather than one branch after the other.
-  const jobs = legs.flatMap((leg) =>
+  const all = legs.flatMap((leg) =>
     (['L2.0', 'L2.1'] as Branch[]).map((branch) => ({ leg, branch })),
   );
+  const jobs = options.skipResearched ? all.filter((j) => !hasResearch(store, tripId, j.leg.leg_id, j.branch)) : all;
+  if (jobs.length < all.length) {
+    console.log(`  [L2] ${all.length - jobs.length} of ${all.length} call(s) already have research on file; not re-running them.`);
+  }
+  if (jobs.length === 0) {
+    console.log('  [L2] every leg already has research for both branches.');
+  }
 
-  console.log(describeLimits(LIMITS, jobs.length));
+  // What this run may still spend, not what a fan-out may spend in general.
+  const limitsForRun: PoolLimits = {
+    ...LIMITS,
+    totalBudgetUsd: Math.max(0, Math.min(LIMITS.totalBudgetUsd, limits?.remainingUsd?.() ?? LIMITS.totalBudgetUsd)),
+  };
+  console.log(describeLimits(limitsForRun, jobs.length));
 
   const failures: string[] = [];
   // A row per job, so a call that threw is still a row. Dropping it would make
@@ -355,9 +404,9 @@ export async function runL2(
   const outcome = await runPool(
     jobs.map(
       (j) => (budgetLeft: number) =>
-        researchOneLeg(store, tripId, trip, j.leg, j.branch, today, budgetLeft),
+        researchOneLeg(store, tripId, trip, j.leg, j.branch, today, budgetLeft, limits),
     ),
-    LIMITS,
+    limitsForRun,
     (index, error) => {
       // Partial failure: proceed with what returned, log what did not.
       const j = jobs[index]!;
@@ -370,7 +419,7 @@ export async function runL2(
 
   if (outcome.skipped > 0) {
     console.error(
-      `  [L2] ${outcome.skipped} call(s) never started: the $${LIMITS.totalBudgetUsd} total budget was reached.`,
+      `  [L2] ${outcome.skipped} call(s) never started: the $${limitsForRun.totalBudgetUsd.toFixed(2)} total budget was reached.`,
     );
   }
 

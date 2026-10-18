@@ -79,7 +79,14 @@ export function TripRun({ tripId }: { tripId: string }) {
     const tick = async () => {
       const view = await load();
       if (stopped || view === null) return;
-      const active = !view || view.status === 'running' || view.status === 'awaiting_answer';
+      // Queued and parked poll too: both move because of something happening
+      // elsewhere -- the run ahead finishing, or the budget being raised.
+      const active =
+        !view ||
+        view.status === 'running' ||
+        view.status === 'awaiting_answer' ||
+        view.status === 'queued' ||
+        view.status === 'parked';
       if (active) timer = setTimeout(tick, POLL_MS);
     };
     void tick();
@@ -91,7 +98,10 @@ export function TripRun({ tripId }: { tripId: string }) {
 
   if (!trip) return <p className={problem ? 'error' : 'hint'}>{problem ?? 'Loading...'}</p>;
 
-  const pending = trip.status === 'awaiting_answer' ? trip.run?.pending : null;
+  // Parked runs still show their question. That is the whole point of parking
+  // rather than failing: the run gave up its turn, not its conversation.
+  const pending =
+    trip.status === 'awaiting_answer' || trip.status === 'parked' ? trip.run?.pending : null;
   const finished = trip.status === 'done' || trip.status === 'none';
 
   return (
@@ -102,6 +112,15 @@ export function TripRun({ tripId }: { tripId: string }) {
         {trip.name && <span className="hint"> {trip.trip_id}</span>}
       </p>
       {problem && <p className="error">{problem}</p>}
+
+      {trip.run?.note && trip.status !== 'done' && trip.status !== 'failed' && (
+        <p className={trip.status === 'parked' ? 'notice notice-parked' : 'notice'}>
+          {trip.run.note}
+          {trip.queue_position !== null && trip.status === 'queued' && (
+            <> Position {trip.queue_position}.</>
+          )}
+        </p>
+      )}
 
       {trip.status === 'failed' && (
         <p className="error">The run failed: {trip.run?.error ?? 'no reason was recorded.'}</p>

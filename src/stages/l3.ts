@@ -49,6 +49,8 @@ import { profileToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
 import { L3_IDLE_TIMEOUT_MS, watchdog } from './watchdog.js';
+import { budgetFor, stoppedBy } from './limits.js';
+import type { StageLimits } from './limits.js';
 import { writeProfile } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legsPrefix, metaKey, profileKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
@@ -70,7 +72,11 @@ function slotReference(): string {
   return EQUIPMENT_SLOTS.map((s) => `  ${s} - ${SLOT_DEFS[s].label}`).join('\n');
 }
 
-export async function runL3(store: TripStore, tripId: string): Promise<StageResult<ProfileEntry[]>> {
+export async function runL3(
+  store: TripStore,
+  tripId: string,
+  limits?: StageLimits,
+): Promise<StageResult<ProfileEntry[]>> {
   const trip = store.get<Trip>(metaKey(tripId));
   if (!trip) throw new Error('L3: no trip in state. L1 must run first.');
 
@@ -199,7 +205,7 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
   // whole process exit 0 with nothing recorded. See watchdog.ts.
   // Longer than the others: the final write_profile is one message carrying
   // every entry for the trip, and 300s fired inside it. See watchdog.ts.
-  const dog = watchdog('L3', L3_IDLE_TIMEOUT_MS);
+  const dog = watchdog('L3', L3_IDLE_TIMEOUT_MS, limits?.signal);
   const run = query({
     prompt: task,
     options: {
@@ -224,7 +230,7 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
       abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
-      maxBudgetUsd: MAX_BUDGET_USD,
+      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits),
     },
   });
 
@@ -250,6 +256,7 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
     // skips the check below and reports a cause that explains nothing.
     // Replace it with the one that names the stage and the threshold.
     if (dog.wedged) throw dog.wedged;
+    if (limits?.signal?.aborted) throw stoppedBy(limits, 'L3');
     throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a

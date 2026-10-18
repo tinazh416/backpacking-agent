@@ -91,6 +91,19 @@ export class RunRecorder {
   }
 
   /**
+   * What the run has spent so far, across every stage that has closed.
+   *
+   * The recorder is the only thing that already has this, so the run's spend
+   * envelope reads it here rather than keeping a second tally that could
+   * disagree with the record. It lags by one stage -- a stage in flight has not
+   * reported yet -- which is why the envelope is also handed to the stage as a
+   * ceiling rather than only checked between them.
+   */
+  spentUsd(): number {
+    return this.stages.reduce((n, s) => n + s.cost_usd, 0);
+  }
+
+  /**
    * Open a stage. The handle is finished even when the stage throws, so a run
    * that died in L3 still shows L1 and L2 and shows L3 as the one that failed.
    */

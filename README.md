@@ -150,6 +150,44 @@ bytes, so with no accounts the URL is what grants access to a trip.
 Unset — the single-user case, and the read-only image — there is one directory
 and nothing changes.
 
+## Letting invited people submit a trip
+
+A **second service**, from the same repository. The read-only viewer above stays
+exactly as it is; this one has credentials, a writable volume, and a gate.
+
+| | |
+|---|---|
+| `READ_ONLY` | **off** — this one starts runs |
+| `ANTHROPIC_API_KEY` | needed: this one calls a model |
+| `STATE_DIR` | a writable volume. Visitor trips. |
+| `PUBLISHED_DIR` | the baked plans, listed on the home page and never written |
+| `CONTROL_DIR` | a writable volume. Codes, ledger, queue. **This is the switch.** |
+| `DEMO_BUDGET_USD` | the whole budget. Default 60. |
+| `RUN_BUDGET_USD` | what one run may spend, and what is reserved. Default 20. |
+| `MAX_LEGS` / `MAX_DAYS` | the size of trip it will plan. Default 4 / 16. |
+
+**One replica.** The run slot, the codes and the ledger are state in one
+process; a second instance refuses to serve and says so.
+
+Codes are minted from the command line and shown once:
+
+```bash
+CONTROL_DIR=./control npm run codes -- mint 5 --label friends
+```
+
+`npm run codes -- list` shows which are used, what has been spent, and how many
+runs the remaining budget covers.
+
+### What a visitor gets
+
+One code, one run. A second visitor sees their place in a queue rather than a
+parallel run. A run nobody answers for ten minutes **parks**: it gives up the
+queue slot and its budget reservation, keeps its state and its question, and
+carries on from where it stopped when the answer arrives. The page is resumable
+by its URL throughout. Past sixty minutes a run is abandoned regardless.
+
+Past the budget, runs refuse and say the demo budget is spent.
+
 ### Why READ_ONLY exists
 
 Locally the app binds `127.0.0.1`, and that loopback binding was the only thing

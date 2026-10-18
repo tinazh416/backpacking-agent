@@ -9,6 +9,9 @@ export function NewTripForm() {
   const router = useRouter();
   const [text, setText] = useState('');
   const [name, setName] = useState('');
+  // Only an invite deployment asks for this; the field is harmless where it is
+  // not needed, and the server decides, not the page.
+  const [code, setCode] = useState('');
   // The three things no description can settle. They used to be asked mid-run,
   // one at a time, and none of them can be deferred -- so a run would open and
   // then stop on a question that was answerable before it started. The form is
@@ -36,7 +39,7 @@ export function NewTripForm() {
       const res = await fetch('/api/trips', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, name, elicited }),
+        body: JSON.stringify({ text, name, code, elicited }),
       });
       const body = (await res.json()) as { trip_id?: string; error?: string };
       if (!res.ok || !body.trip_id) {
@@ -75,6 +78,16 @@ export function NewTripForm() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="france-winter"
+          />
+        </label>
+        <label>
+          Invite code <span className="hint">(if you were given one)</span>
+          <input
+            type="text"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="abcde-fghjk-mnpqr"
+            autoComplete="off"
           />
         </label>
       </div>
