@@ -681,6 +681,12 @@ export interface StageMetrics {
   max_turns: number;
   /** Model-reported wall time for the call, inside the stage's own duration. */
   api_duration_ms?: number;
+  /**
+   * Longest silence the liveness guard saw, excluding time paused for a
+   * person. Recorded so the 300s threshold can be judged against what calls
+   * actually do rather than left as a guess.
+   */
+  max_gap_ms?: number;
 }
 
 /** One L2 call: a single leg on a single branch. */
@@ -722,6 +728,8 @@ export interface StageTelemetry {
   turns: number;
   /** Null for a stage that makes no model call, so it has no cap to be near. */
   max_turns: number | null;
+  /** Longest silence the liveness guard saw. See StageMetrics.max_gap_ms. */
+  max_gap_ms?: number;
   /**
    * Model-reported API time. The gap between this and duration_ms is time the
    * stage spent outside the model -- for L2 that is web search, which is the

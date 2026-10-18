@@ -13,7 +13,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IDLE_TIMEOUT_MS, StageWedged, watchdog } from '../src/stages/watchdog.js';
+import {
+  IDLE_TIMEOUT_MS,
+  L3_IDLE_TIMEOUT_MS,
+  StageWedged,
+  watchdog,
+} from '../src/stages/watchdog.js';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -91,5 +96,43 @@ describe('watchdog', () => {
     // enough above that it cannot fire on a call that is merely slow, because
     // what it catches never produces another message at all.
     expect(IDLE_TIMEOUT_MS).toBeGreaterThan(72_300 * 3);
+  });
+});
+
+describe('maxGapMs', () => {
+  it('records the longest silence, not the last one', () => {
+    const dog = watchdog('L3', 10_000);
+    vi.advanceTimersByTime(3000);
+    dog.tick();
+    vi.advanceTimersByTime(7000);
+    dog.tick();
+    vi.advanceTimersByTime(1000);
+    dog.tick();
+    expect(dog.maxGapMs).toBe(7000);
+  });
+
+  it('does not count time a person spent answering', () => {
+    // Otherwise the measured maximum becomes a measure of how slowly someone
+    // types, and the threshold gets tuned against the wrong thing.
+    const dog = watchdog('L5', 100_000);
+    const resume = dog.pause();
+    vi.advanceTimersByTime(60_000);
+    resume();
+    vi.advanceTimersByTime(2000);
+    dog.tick();
+    expect(dog.maxGapMs).toBe(2000);
+  });
+});
+
+describe('the threshold', () => {
+  it('gives L3 more room than the rest, because of the one big write', () => {
+    // L3 ends by generating the whole profile in a single tool call -- 714-912
+    // entries on the France fixture. 300s fired inside that generation on the
+    // first run that used it, aborting a healthy stage at 416s. The others
+    // stream a message per turn and have no equivalent single long silence.
+    expect(L3_IDLE_TIMEOUT_MS).toBeGreaterThan(IDLE_TIMEOUT_MS);
+    // 469s is the measured maximum, from a completed 598s L3. Anything at or
+    // below it aborts a healthy stage, which is what 300s did.
+    expect(L3_IDLE_TIMEOUT_MS).toBeGreaterThan(469_000);
   });
 });

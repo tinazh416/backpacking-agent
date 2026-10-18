@@ -8,6 +8,7 @@
 
 import type { RunTelemetry, StageTelemetry } from './types.js';
 import { findAnomalies, isWarm } from './telemetry.js';
+import { IDLE_TIMEOUT_MS } from './stages/watchdog.js';
 
 function pad(s: string, w: number): string {
   return s.length >= w ? s.slice(0, w) : s + ' '.repeat(w - s.length);
@@ -78,6 +79,11 @@ function stageRows(run: RunTelemetry): string[] {
               // every call's turns understates the pace by the concurrency.
               // The per-call rows carry the real figure.
               s.calls ? '' : pace(s.duration_ms, s.turns),
+              // Against the threshold, not alone: 46s means nothing until you
+              // know the guard fires at 300s.
+              s.max_gap_ms !== undefined
+                ? `gap ${(s.max_gap_ms / 1000).toFixed(0)}s/${IDLE_TIMEOUT_MS / 1000}s`
+                : '',
             ]
               .filter(Boolean)
               .join(', ');

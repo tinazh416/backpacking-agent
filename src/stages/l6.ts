@@ -278,6 +278,12 @@ export async function runL6(
         narrative = 'result' in message ? String(message.result ?? '') : '';
       }
     }
+  } catch (err) {
+    // The SDK throws its own "Operation aborted" from inside the loop, which
+    // skips the check below and reports a cause that explains nothing.
+    // Replace it with the one that names the stage and the threshold.
+    if (dog.wedged) throw dog.wedged;
+    throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a
     // finished stage and aborts a controller nobody is listening to.
@@ -304,6 +310,6 @@ export async function runL6(
     stubbed: false,
     keysWritten: [],
     output: { passes, stopped },
-    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs },
+    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs, max_gap_ms: dog.maxGapMs },
   };
 }

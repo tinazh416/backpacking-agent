@@ -139,6 +139,7 @@ export class RunRecorder {
             : fromCalls
               ? { api_duration_ms: fromCalls.apiMs }
               : {}),
+          ...(metrics?.max_gap_ms !== undefined ? { max_gap_ms: metrics.max_gap_ms } : {}),
           ...(calls && calls.length > 0 ? { calls } : {}),
           ...(failed === undefined
             ? {}

@@ -868,6 +868,77 @@ section describing something we did not build is worse than no section — it
 will be believed. The abandoned intent belongs in this file, which is read as
 history. §8a is the case that earned the rule.
 
+
+## A mean dressed up as a maximum, and an exit code that was not ours
+
+The liveness guard aborted a healthy L3 on the first run that used it. Three
+mistakes, in the order they mattered.
+
+### The threshold came from the wrong statistic
+
+300s was justified as "4.1x the slowest inter-message gap ever measured", where
+the measurement was 72.3s/turn on L3's single whole-trip call. That is a
+**mean over nine turns**, not a maximum, and nothing had ever measured a gap.
+
+The distribution is not flat. L3 ends by generating one `write_profile` payload
+carrying every entry for the trip, which is a single message that takes as long
+as it takes; the turns before it are quick. Measured on the next completed run:
+
+    L3   598s total   longest gap 469s   66.4s/turn mean
+
+One message is **78% of the stage**. The mean was 1.56x too small to describe
+it, and 300s fired inside that generation at 416s, costing a run and producing
+nothing — cost $0.00, because the result message never arrived.
+
+L5 on the same run recorded a longest gap of **20s** against the same 300s. So
+the threshold was not globally wrong; it was wrong for the one stage whose
+shape is different, and a single global number could not express that.
+
+`L3_IDLE_TIMEOUT_MS` is 900s, 1.9x the measured maximum. The rest stay at 300s.
+`maxGapMs` is recorded on every successful run so these get tightened from the
+distribution rather than from an average.
+
+### The abort hid its own reason
+
+The SDK throws its own `Operation aborted` from **inside** the `for await`,
+which skips the `if (dog.wedged) throw dog.wedged` sitting after the loop. The
+run reported `resume failed: Operation aborted` — true, and useless. Every
+stage now catches and translates, so the error names the stage and the
+threshold it hit.
+
+### The exit code was never ours to read
+
+The original mid-L2 failure was diagnosed partly on "it exited 0, which rules
+out a memory kill". That reading was wrong. The command was piped to `tail`,
+and a pipeline exits with the status of its **last** command:
+
+    false | tail -1 ; echo $?   ->   0
+
+The 0 was tail's. It said nothing about npm, and a SIGKILL would have looked
+identical from outside. **The cause of that failure was never established**, and
+`watchdog.ts` asserted it as fact until this was caught.
+
+What survives is narrower and still enough to justify the guard: nothing here
+or in the SDK calls `process.exit`, nothing in our code drops a promise, and a
+pending promise holds no handle — so a hung iterator can let a run evaporate.
+The guard does not depend on which happened. Both look like silence from here.
+
+Measure with a redirect, not a pipe, when the exit code is part of the
+evidence.
+
+### What the completed run showed
+
+Single-call L3, after the per-leg split was reverted, against the pre-split
+baseline on the same state:
+
+| | baseline | after revert |
+|---|---|---|
+| L3 | 651s / $3.51 / 9 turns | 598s / $3.25 / 9 turns |
+| entries | 714 | 709 |
+
+Within run-to-run variance, which is what a revert should look like. The guard
+did not fire on this run, on any stage.
+
 ## Next
 
 Build order from BUILD.md, unchanged: L4 real next (longest laundry-free run

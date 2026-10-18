@@ -42,7 +42,7 @@ import { z } from 'zod';
 import { profileToolShape } from '../schemas.js';
 import { loadPrompt } from '../prompts.js';
 import { stageEnv } from './env.js';
-import { watchdog } from './watchdog.js';
+import { L3_IDLE_TIMEOUT_MS, watchdog } from './watchdog.js';
 import { writeProfile } from '../tools/handlers.js';
 import { isDayKey, isLegKey, legsPrefix, metaKey, profileKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
@@ -191,7 +191,9 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
 
   // Liveness guard: an unsettled query() used to hang the stage and let the
   // whole process exit 0 with nothing recorded. See watchdog.ts.
-  const dog = watchdog('L3');
+  // Longer than the others: the final write_profile is one message carrying
+  // every entry for the trip, and 300s fired inside it. See watchdog.ts.
+  const dog = watchdog('L3', L3_IDLE_TIMEOUT_MS);
   const run = query({
     prompt: task,
     options: {
@@ -237,6 +239,12 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
         resultText = 'result' in message ? String(message.result ?? '') : '';
       }
     }
+  } catch (err) {
+    // The SDK throws its own "Operation aborted" from inside the loop, which
+    // skips the check below and reports a cause that explains nothing.
+    // Replace it with the one that names the stage and the threshold.
+    if (dog.wedged) throw dog.wedged;
+    throw err;
   } finally {
     // Always: the timer is unref'd, but a live one still fires into a
     // finished stage and aborts a controller nobody is listening to.
@@ -278,6 +286,6 @@ export async function runL3(store: TripStore, tripId: string): Promise<StageResu
     stubbed: false,
     keysWritten: [profileKey(tripId)],
     output: stored,
-    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs },
+    telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs, max_gap_ms: dog.maxGapMs },
   };
 }
