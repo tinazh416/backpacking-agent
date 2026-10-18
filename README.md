@@ -1,8 +1,21 @@
-# Backpacking agent
+# Solo Travel Agent
 
-Backpacking here means living out of one bag for weeks or months — actually
-living somewhere, not visiting. Meeting people, learning the language, studying
-or working. Hiking is sometimes part of it, not the point.
+*Working title. The package, the repository and every identifier still say
+`backpacking-agent`, deliberately — renaming happens once, later.*
+
+**It plans and monitors the logistics of a trip you have already decided on.**
+It does not book anything, recommend places, or help you choose where to go.
+The destination, the dates and the purpose are inputs.
+
+**Packing is the first capability, not the definition.** It is first because it
+has to be right before departure, and because it exercises everything a later
+capability will need: research carrying a confidence and an as-of, a vocabulary
+shared between what a day needs and what you own, arithmetic kept out of the
+model, and a loop that re-plans when an answer invalidates something upstream.
+
+The trips are long stays: living out of one bag for weeks or months, actually
+living somewhere rather than visiting. Meeting people, learning the language,
+studying or working. Hiking or skiing is sometimes part of it, not the point.
 
 **This is not a hiking planner**, and that distinction drives most of the
 requirements. A terrain model gives you elevation, shells and layers. It has no
@@ -363,12 +376,11 @@ vocabulary cannot yet tell upper-body presentability from a full outfit.
   expressed at all. Written up in `RUN-NOTES.md`; needs a model change, not an
   enum.
 - **Two of the three fixtures have never been run.** Only the France trip has.
-  Kilimanjaro is prose and could be run tomorrow. Mount Baker cannot: it is
-  pre-parsed where the entrypoint expects prose, and v1-shaped where the model
-  moved on — `pattern: "single_echelon"` is not in the enum, `elevation_band`
-  and `exposure` are free text, and most of what v1.1 added to legs and trips is
-  absent. Testing criterion 11 means writing a prose fixture from its
-  description, not repairing the file.
+  Kilimanjaro and Mount Baker are both prose now (`trip-kilimanjaro.txt`,
+  `trip-mount-baker.txt`) and could be run tomorrow. `trip-to-plan.json` is kept
+  beside Mount Baker as the criteria record — its `expected_agent_behaviour` and
+  its parsed legs and days — and is not itself runnable: pre-parsed where the
+  entrypoint wants prose, and v1-shaped where the model moved on.
 - **L6 runs one pass.** `MAX_PASSES` is declared and never enforced; the loop
   reacts to one round of answers and stops rather than iterating to a stop
   condition.

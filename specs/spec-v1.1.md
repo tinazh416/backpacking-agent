@@ -1,4 +1,6 @@
-# Backpacking Agent — v1.1 Specification
+# Solo Travel Agent — v1.1 Specification
+
+**Working title.** The brand name is undecided; the package, the repository and every identifier keep the name they have. Renaming happens once, later, and not in prose first.
 
 **Supersedes `spec-v1.md`.** Same architecture, same rules, same model-vs-code split. What changed is everything trip-shaped: vocabularies, the data model, the acceptance fixture.
 
@@ -10,15 +12,19 @@
 
 ## 1. Problem
 
-Packing for long-stay travel is a forecasting problem under a hard capacity constraint, and nobody treats it as one. You pack a single bag for weeks or months across multiple climates, guess at quantities, and find out you were wrong once you're there.
+**Solo Travel Agent plans and monitors the logistics of a trip you have already decided on.**
 
-Planning a multi-country trip means researching climates, laundry availability, what's cheap to buy locally and what's hard to find — then guessing. Nothing connects what the trip demands to what you already own.
+That is narrower than it sounds, and the narrowness is the point. The destination, the dates and the purpose are inputs. What the agent does is work out what the trip actually demands of you — and keep working it out as the trip changes under you.
 
-Existing packing lists are static templates keyed to trip length. They don't know your wardrobe, your route, or your context.
+**Packing is the first capability, not the definition.** It is first because it is the one that has to be right before departure, and because it exercises everything the rest will need: research with a confidence and an as-of, a vocabulary shared between what a day needs and what you own, arithmetic that is arithmetic rather than judgment, and a loop that re-plans when an answer invalidates something upstream. A capability added later inherits all of it.
 
-## 2. What "backpacking" means here
+The packing problem itself: it is a forecasting problem under a hard capacity constraint, and nobody treats it as one. You pack a single bag for weeks or months across multiple climates, guess at quantities, and find out you were wrong once you are there. Planning a multi-country trip means researching climates, laundry availability, what is cheap to buy locally and what is hard to find — then guessing. Nothing connects what the trip demands to what you already own.
 
-Living out of one bag for weeks or months — actually living somewhere, not visiting. Meeting people, learning the language, studying or working. Hiking or skiing is sometimes part of it, but it's not the point.
+Existing packing lists are static templates keyed to trip length. They do not know your wardrobe, your route, or your context.
+
+## 2. What kind of trip
+
+Living out of one bag for weeks or months — actually living somewhere, not visiting. Meeting people, learning the language, studying or working. Hiking or skiing is sometimes part of it, but it is not the point.
 
 This reading changes the requirements:
 
@@ -30,9 +36,11 @@ This reading changes the requirements:
 - **Remote work is a first-class input, not a note.** *(new in v1.1)* A timezone offset determines which hours are free, which determines whether evenings exist at all. It creates hard accommodation requirements — a desk, call-grade connectivity, power for an eight-hour block — and a distinct dress requirement that a full presentable outfit does not satisfy more cheaply.
 - **Some legs supply equipment.** *(new in v1.1)* An all-inclusive sports centre, a guided outfitter, or a rental package issues gear on arrival and reclaims it on departure. Unrecorded, this is the single largest source of false requirements in the system.
 
+**The vocabularies describe these trips and no others.** `activity_type`, `climate_band` and `pattern` are credible because every value came from a real leg of a real trip. Widening them to address a market we might serve would cost exactly the property that makes them worth having. No surf values until there is a surf trip.
+
 ## 3. Users
 
-**Primary:** a long-stay traveller taking multi-week or multi-month trips across several countries with a single carried bag, usually with a study, work, or language component and one or more fixed bases.
+**Primary:** solo travellers, roughly 25 to 45, professionals travelling internationally around work. Long stays, one bag, and a purpose beyond sightseeing — a posting, a course, a remote-work stretch, a sport they are learning. They are not optimising a holiday; they are running their life somewhere else for a while, and the bag is the constraint.
 
 **Secondary:** the same traveller on a leg where the constraint tightens sharply — a self-supported hiking leg, or an instructed sports week — nested inside a longer trip.
 
@@ -443,12 +451,26 @@ Arithmetic and matching stay in code because they must be right every time. Judg
 **In:** long-stay travel with a single carried bag; study, work, and social legs; hiking and instructed-sport legs as trip types; research; requirements derivation; gap analysis; packing list; conversational interface with terminal output.
 
 **Out, deliberately:**
+- **Booking anything.** No flights, no accommodation, no reservations, no payments.
+- **Recommending places.** Not where to stay, eat, or go.
+- **Choosing a destination.** The trip is decided before the agent sees it.
+
+  These three are one boundary, stated three ways because "travel agent" invites all of them. The agent plans and monitors the logistics of a decision already made. Every one of them would need a different kind of evidence — inventory, availability, price, taste — and none of it is what this system holds. A plan that is right about your bag and wrong about your hotel is worse than no hotel opinion at all.
+- **Allocating shared gear across travellers.** The plan is built as if travelling alone. See the solo note below.
 - Photo ingestion of wardrobe.
 - Technical mountaineering planning. Where a trip needs a capability rather than an item — glacier travel, roped teams, avalanche rescue — the agent names it, flags it, and recommends instruction or a guide. **Flagging is not refusing:** the trip is still planned and the technical gear still appears in the gap list, usually as `rent`. What the agent must not do is imply that owning the equipment confers the competence to use it.
 - Short single-destination and checked-luggage travel where capacity isn't binding.
 - Live pricing, retailer integration, booking.
 - Dashboard, GUI, multi-user, auth, mobile, sync.
 - Reconciliation, post-trip logging, constrained optimisation — all `spec-v2.md`, all requiring history that doesn't exist yet.
+
+### Solo by construction
+
+**The plan is built as if travelling alone, because that is the only thing knowable at departure.** Who else is there, what they own, and whether they will actually share it are all facts about a future conversation. Planning against them means planning against a guess, and the failure is asymmetric: assume a companion brings the first-aid kit and nobody brings one.
+
+So there is no allocation of shared gear across travellers. Two people on the same leg get two complete plans, which is correct and slightly wasteful, rather than one plan split two ways, which is efficient and occasionally wrong about the thing you needed.
+
+`party_size` currently sits on the Trip record and **nothing reads it** — it is declared in the schema, set by the fixtures, and never consulted by L3, L4 or L5. What to do about that is §16.
 
 ## 13. Acceptance criteria
 
@@ -502,6 +524,17 @@ Carried over, minus the ones the France trip answered.
 6. What concurrency cap does the leg fan-out need?
 7. *(new)* Should `equipment_provided_on_site` be researched by L2.1 or asserted by the user in L1? Asserting is reliable but only works when the user knows; researching is general but can be wrong in the direction that drops a real requirement. Currently: asserted in L1, confirmed by L2.1, conflict recorded if they disagree.
 8. *(new)* Is `professional_remote` genuinely satisfiable by the same garment as `professional`? L4 should test rather than assume, but the test needs an attribute vocabulary that distinguishes upper-body presentability from a full outfit.
+
+9. *(new)* **`party_size` is on Trip and should be on Leg.** It is a leg property wearing a trip property's clothes: you can start alone, share a leg, and finish alone, and the Mount Baker fixture declares a party of two for a three-day trip that would in reality be one leg of a longer solo one. Nothing reads it today (§12), so moving it costs a schema change and a fixture edit and breaks nothing.
+
+   **What it would take to mean something.** The same shape as netting against what a location supplies: a declared companion inventory, subtracted before requirements are generated. `equipment_provided_on_site` already does exactly this for a leg that issues gear — a companion who brings the stove is, structurally, a leg that supplies a stove. What is missing is not the mechanism but the evidence: the leg's supplies are a fact about a booking, and a companion's are a fact about a person who has not packed yet. It needs a confidence and an as-of like any other finding, and a rule for what happens when the companion does not turn up with it.
+
+   **Do not build it.** Until then, `party_size` moving to Leg is a correctness fix for where the field lives, not a feature.
+
+   **What changes for Mount Baker either way:** nothing in the plan. The fixture declares `party_size: 2` and the plan it produces is already a complete solo kit, because no code consults the field. Moving it to Leg leaves the output byte-identical. The only thing that changes is that the record stops implying a capability the system does not have.
+
+10. *(new)* **Meeting people en route changes sourcing, not packing**, and needs nothing new. Someone lending you a shell, or splitting the cost of one, is a decision about how a gap gets closed — which is exactly a `gap_disposition`, already in the `resolves` union and already outranking what L4 would otherwise conclude. It is recorded as a decision, it survives re-plans, and it replays into the arithmetic. No new field, no new target.
+
 
 **Answered by v1.1:** climate bands are structured, drawn from six trips, and carry an explicit evidence-strength column. `pattern` needs four values, not two.
 
