@@ -6,6 +6,10 @@
 # Agent SDK. Proven by deleting the SDK from node_modules and loading both
 # trips — see RUN-NOTES.
 #
+# The SDK package is still installed, because it is a production dependency and
+# the agent needs it outside the container. It ships and is never loaded. No
+# credentials means it cannot be used even if something tried.
+#
 # State is copied in at build time rather than mounted. Nothing writes on a
 # read-only deploy, so a volume would buy durability for writes that never
 # happen. The tradeoff is that new trips need a rebuild, which is the right
@@ -18,15 +22,15 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# Only what the build reads. Verified by hiding specs, fixtures, scripts and
+# tests locally and building: tsconfig includes scripts/**/*.ts and
+# tests/**/*.ts, but a glob that matches nothing is not an error, and nothing
+# under app/ or src/ imports a fixture or a spec. state/ is not here either --
+# the one page that reads it is force-dynamic, so nothing is prerendered from
+# it at build time.
 COPY tsconfig.json next.config.ts ./
 COPY app ./app
 COPY src ./src
-COPY specs ./specs
-
-# `next build` runs TypeScript, which type-checks files the app imports. The
-# stages are reachable as types from jobs.ts even though no value is, so they
-# have to be present to build. They are not loaded at runtime.
-COPY fixtures ./fixtures
 
 RUN npm run web:build
 
@@ -49,7 +53,12 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/.next ./.next
-COPY next.config.ts ./
+# next.config.ts is TypeScript and is parsed at startup. Next bundles its own
+# transpiler, so `typescript` is NOT needed here -- verified by hiding
+# node_modules/typescript and starting the server, which parsed the config in
+# 63ms and served a 200. tsconfig.json comes along as cheap insurance for that
+# parse rather than because a failure was observed.
+COPY next.config.ts tsconfig.json ./
 
 # The plans themselves. Everything the viewer serves comes from here.
 COPY state ./state
@@ -59,4 +68,6 @@ COPY state ./state
 ENV PORT=3000
 EXPOSE 3000
 
-CMD ["npx", "next", "start", "--hostname", "0.0.0.0"]
+# The local binary, not npx: one less resolution step, and no path where a
+# missing package turns into a registry fetch at container start.
+CMD ["./node_modules/.bin/next", "start", "--hostname", "0.0.0.0"]
