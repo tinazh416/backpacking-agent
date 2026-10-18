@@ -30,9 +30,15 @@
  * below: a single call that wedges now throws and is retried by its caller,
  * instead of hanging the stage and letting the process exit 0.
  *
- * The per-leg implementation is on the `per-leg-l3` branch, with
- * `validateLegProfile` and its tests. Longer trips, a cheaper model, or moving
- * the vocabulary into a cacheable prefix would all move the trade.
+ * The per-leg implementation is commit 37eb07c, with `validateLegProfile` and
+ * its tests. Cited by hash rather than by branch: the commit is an ancestor of
+ * main and cannot move, where a branch name is local to whoever made it and
+ * can be deleted or repointed without anything here noticing.
+ *
+ *     git show 37eb07c
+ *
+ * Longer trips, a cheaper model, or moving the vocabulary into a cacheable
+ * prefix would all move the trade.
  *
  * The system prompt is src/prompts/l3-profile.md. Edit the markdown, not this.
  */
