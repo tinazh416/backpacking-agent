@@ -3,13 +3,21 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import { REQUIRED_ELICITATIONS } from '../src/elicitations.js';
 
 export function NewTripForm() {
   const router = useRouter();
   const [text, setText] = useState('');
   const [name, setName] = useState('');
+  // The three things no description can settle. They used to be asked mid-run,
+  // one at a time, and none of them can be deferred -- so a run would open and
+  // then stop on a question that was answerable before it started. The form is
+  // the asker for these.
+  const [elicited, setElicited] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+
+  const answered = REQUIRED_ELICITATIONS.every((r) => (elicited[r.id] ?? '').trim().length > 0);
 
   // An upload fills the same box a paste does, so there is one thing to read
   // over before starting, however it got there.
@@ -28,7 +36,7 @@ export function NewTripForm() {
       const res = await fetch('/api/trips', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, name }),
+        body: JSON.stringify({ text, name, elicited }),
       });
       const body = (await res.json()) as { trip_id?: string; error?: string };
       if (!res.ok || !body.trip_id) {
@@ -70,8 +78,24 @@ export function NewTripForm() {
           />
         </label>
       </div>
+      <fieldset className="elicited">
+        <legend>Three things the description cannot tell us</legend>
+        {REQUIRED_ELICITATIONS.map((r) => (
+          <label key={r.id}>
+            {r.question}
+            <input
+              type="text"
+              value={elicited[r.id] ?? ''}
+              onChange={(e) => setElicited((prev) => ({ ...prev, [r.id]: e.target.value }))}
+              placeholder={r.placeholder}
+              required
+            />
+            <span className="hint">{r.whatItChanges}</span>
+          </label>
+        ))}
+      </fieldset>
       {error && <p className="error">{error}</p>}
-      <button type="submit" disabled={starting || text.trim().length === 0}>
+      <button type="submit" disabled={starting || text.trim().length === 0 || !answered}>
         {starting ? 'Starting...' : 'Start planning'}
       </button>
       <p className="hint">

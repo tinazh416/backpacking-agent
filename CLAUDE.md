@@ -87,9 +87,17 @@ L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, 
 
 `app/` is a Next.js front end on the same pipeline; `src/web/` is everything it adds. `npm run web`.
 
-**The page renders trip state and nothing else.** A run's stage, its pending question and its plan are all read from the store on each poll. Anything kept only in a React component or a module variable is lost on refresh, which is the one thing the web app promises not to do. The exception is the resolver behind a pending question, which cannot be persisted — so a run does not survive the server process, and the view says `interrupted` rather than pretending.
+**The page renders trip state and nothing else.** A run's stage, its pending question and its plan are all read from the store on each poll. Anything kept only in a React component or a module variable is lost on refresh, which is the one thing the web app promises not to do. A run still does not survive the server process — the pipeline is running in it — and the view says `interrupted` rather than pretending.
+
+**An answer is a write to state, not a call into the asker.** `recordAnswer` writes the `QUESTION#*` record and flushes; the asker polls state until it is settled. Nothing resolves a promise, which is what lets a route hand an answer to a run it has no handle on, and what makes an answer accepted a tick before a crash survive it. Do not reintroduce a resolver: the record is also what makes `askUser`'s existing short-circuit pick the answer up on a later run over the same trip.
+
+**A timeout may defer, never default.** A deferrable question defers itself after `DEFER_AFTER_MS` so a closed tab does not hold a run open. A non-deferrable one waits without a deadline, because the only alternatives are inventing a value or ending a run over something that was answerable up front. That bound is acceptable *because* the three L1 requires are collected before the run starts — if you make a new question non-deferrable, you own that wait.
+
+**The form is the asker for the three elicitations.** `startRun` files `bag-capacity`, `laundry-preference` and `rental-openness` as answered `QUESTION#*` records before the pipeline starts, and refuses to start without them. This is not a way around the elicitation rule: `askUser` and `write_itinerary` read the same records and are unchanged. The rule is that L1 must not *default* them, not that a terminal collects them. They live in `src/elicitations.ts` — a bare module, so the read path does not pull in Zod and the schemas.
 
 **A watcher shares the run's store.** `runPipeline` takes `store` for this. A second `TripStore` on the same trip flushes its own copy of the records over the first one's.
+
+**`PUBLISHED_DIR` is the isolation boundary.** Unset, there is one state directory and the home page lists all of it. Set, the catalogue is that directory alone, visitor trips live in `STATE_DIR` and are reachable only by their own URL, and nothing constructs a writable store over the published one. Trip ids carry random bytes because with no accounts the URL *is* the capability — a readable slug alone made `/trips/paris-trip` guessable. Keep the guarantee in the layout: do not add a route that lists `STATE_DIR`, and do not widen `openStore` to write to the published directory.
 
 **The plan view is `renderPlan`.** Do not rebuild the plan as components from `MATCH`: that is a second composition of the same plan, and L5 is asking questions about the first one.
 

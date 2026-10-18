@@ -71,8 +71,11 @@ knowable. These are not publicly knowable, so ask:
 
 - **Bag capacity, laundry preference, and openness to renting.** Three fields
   with no other source. `write_itinerary` refuses the itinerary until all three
-  have been asked with the question_ids given in the task message, so there is
-  no version of this where defaulting them works.
+  have been answered under the question_ids given in the task message, so there
+  is no version of this where defaulting them works. Some or all of them may
+  already be answered when you start — the traveller can supply them with the
+  trip rather than be asked mid-run — and the task message says which. Asking
+  again returns the recorded answer and wastes a turn.
 - What each leg supplies and reclaims, where the description is unclear.
 - Working hours in local time, if there is a work block.
 - Skill level for any instructed activity — it changes the requirement at the

@@ -306,3 +306,32 @@ td {
 .narrative {
   white-space: pre-wrap;
 }
+
+/* The three answers L1 cannot derive, collected with the trip rather than
+   asked mid-run. Grouped so they read as one thing to get through. */
+.elicited {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.elicited legend {
+  padding: 0 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.elicited label {
+  margin-top: 0.75rem;
+  font-weight: 400;
+}
+
+.elicited label:first-of-type {
+  margin-top: 0.25rem;
+}
+
+.elicited .hint {
+  display: block;
+  margin: 0.2rem 0 0;
+}

@@ -25,9 +25,9 @@ import { stageEnv } from './env.js';
 import { watchdog } from './watchdog.js';
 import { REQUIRED_ELICITATIONS, askUser, writeItinerary } from '../tools/handlers.js';
 import type { Asker } from '../tools/handlers.js';
-import { isDayKey, isLegKey, legsPrefix, metaKey } from '../store/keys.js';
+import { isDayKey, isLegKey, legsPrefix, metaKey, questionKey } from '../store/keys.js';
 import type { TripStore } from '../store/store.js';
-import type { Day, Itinerary, Leg, StageResult, Trip } from '../types.js';
+import type { Day, Itinerary, Leg, Question, StageResult, Trip } from '../types.js';
 import { CLIMATE_BANDS, CLIMATE_BAND_NOTES, EQUIPMENT_SLOTS, SLOT_DEFS } from '../types.js';
 
 export const TRIP_ID = 'france-2026';
@@ -66,7 +66,49 @@ function climateReference(): string {
   return CLIMATE_BANDS.map((b) => `  ${b} - ${CLIMATE_BAND_NOTES[b]}`).join('\n');
 }
 
-function buildTask(tripText: string, tripId: string, today: string): string {
+/**
+ * What to say about the three fields that have no other source.
+ *
+ * They are usually asked mid-run, one ask_user call each. They can also arrive
+ * with the request -- the web form collects all three and files them as
+ * answered questions before the pipeline starts, because the traveller is
+ * already there and a run should not open and then block on something that was
+ * answerable up front.
+ *
+ * Either way write_itinerary checks the same QUESTION records, so this only
+ * decides whether L1 spends three turns rediscovering answers already on file.
+ * ask_user would return "already answered" for each; the turns are the cost.
+ */
+function elicitationTask(store: TripStore, tripId: string): string[] {
+  const answers = REQUIRED_ELICITATIONS.map((r) => ({
+    ...r,
+    answer: store.get<Question>(questionKey(tripId, r.id)),
+  }));
+  const outstanding = answers.filter((a) => a.answer?.status !== 'answered');
+
+  const onFile =
+    answers.length === outstanding.length
+      ? []
+      : [
+          'The traveller has already answered these, so do not ask again:',
+          ...answers
+            .filter((a) => a.answer?.status === 'answered')
+            .map((a) => `  ${a.field}: ${a.answer!.answer}`),
+          '',
+        ];
+
+  if (outstanding.length === 0) return onFile;
+
+  return [
+    ...onFile,
+    `Ask about ${outstanding.length === 1 ? 'the one thing' : `the ${outstanding.length} things`} the description cannot tell you,`,
+    'one at a time, using exactly these question_ids:',
+    ...outstanding.map((r) => `  ${r.id}  ->  ${r.field}`),
+    '',
+  ];
+}
+
+function buildTask(store: TripStore, tripText: string, tripId: string, today: string): string {
   return [
     `Today is ${today}. Extract the itinerary for trip_id "${tripId}".`,
     '',
@@ -75,9 +117,7 @@ function buildTask(tripText: string, tripId: string, today: string): string {
     tripText.trim(),
     '---',
     '',
-    'Ask about the three things the description cannot tell you, one at a time,',
-    'using exactly these question_ids:',
-    ...REQUIRED_ELICITATIONS.map((r) => `  ${r.id}  ->  ${r.field}`),
+    ...elicitationTask(store, tripId),
     'Ask about anything else you genuinely cannot determine, one question per call.',
     '',
     'Then call write_itinerary once with the whole itinerary: the trip record, one',
@@ -207,7 +247,7 @@ export async function runL1(
   // whole process exit 0 with nothing recorded. See watchdog.ts.
   const dog = watchdog('L1');
   const run = query({
-    prompt: buildTask(tripText, tripId, today),
+    prompt: buildTask(store, tripText, tripId, today),
     options: {
       model: L1_MODEL,
       systemPrompt: loadPrompt('L1'),

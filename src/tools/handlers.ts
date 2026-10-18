@@ -20,6 +20,7 @@ import {
   decisionSchema,
   openStatementSchema,
 } from '../schemas.js';
+import { REQUIRED_ELICITATIONS } from '../elicitations.js';
 import { slotLabel } from '../types.js';
 import type { Day, Decision, Itinerary, Leg, ProfileEntry, Question, ResearchFinding } from '../types.js';
 import {
@@ -105,11 +106,10 @@ function addDays(iso: string, n: number): string {
  * they must be asked. The question_ids are fixed because the check below looks
  * for them by name: a prompt can be ignored, a handler check cannot.
  */
-export const REQUIRED_ELICITATIONS: { id: string; field: string }[] = [
-  { id: 'bag-capacity', field: 'trip.bag_capacity_grams' },
-  { id: 'laundry-preference', field: 'trip.laundry_preference' },
-  { id: 'rental-openness', field: 'trip.rental_openness' },
-];
+// Its own module so the web app can collect these without importing Zod and
+// every schema. Re-exported because the stages and the tests have always found
+// it here, and this is the file that enforces it.
+export { REQUIRED_ELICITATIONS };
 
 export function writeItinerary(store: TripStore, tripId: string, payload: unknown): ToolResult {
   const { data, error } = parseOr(itinerarySchema, payload, 'write_itinerary');

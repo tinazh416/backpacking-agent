@@ -1068,6 +1068,12 @@ is invisible until it bites.
    it needs the question to become a durable record and the answer a message,
    which changes `Asker` from a function call into a protocol.
 
+   **Mostly fixed since** — see "The answer path became a record" below. The
+   answer is now a write to trip state and the asker polls for it, so an answer
+   exists on disk before any stage reads it. What is left of this blocker is one
+   line: `TripStore` reads its file once, at construction, so a poll in another
+   process would never see the write.
+
 3. **`openStore` prefers the live in-process store.** It returns
    `jobs.get(tripId)?.store` when one exists, and falls back to disk otherwise.
    That is correct today — one process, one store, and a second `TripStore` on
@@ -1081,6 +1087,131 @@ lifecycle outside the request, questions become durable records rather than
 in-memory promises, and the viewer reads a store it never shares. Until then
 the honest configuration is the one built here — the agent runs where you are,
 and deploying is how its output ships.
+
+## The answer path became a record, and trips became unguessable
+
+Both of these are groundwork for letting invited people submit their own trip.
+Neither spends money and neither touches a stage, which is why they are first:
+the access control, the spend ledger and the queue all assume them.
+
+### An answer is now a write, not a resolve
+
+What the web `Asker` used to do: hand the stage a promise, keep `resolve` in a
+closure, and have `postAnswer` find it through the `jobs` map. The question was
+already in trip state — that part was right, and it is what lets the page be
+closed and reopened mid-run. The *answer* existed nowhere until the instant it
+was consumed.
+
+Now `recordAnswer` writes the answer to that question's own `QUESTION#*` record
+and flushes, and the asker polls state until the record is settled. Three
+things follow, and the third was unplanned:
+
+1. An answer accepted a tick before the server stops is on disk, where it used
+   to be lost with the closure.
+2. `postAnswer` no longer calls into the asker, so it does not need to know how
+   a run is waiting. That is what a worker outside the request would need.
+3. **`askUser` already short-circuits on an existing `QUESTION#*` record**, so
+   an answer written for a run that then died is picked up by the next run over
+   the same trip rather than being asked again. Nothing was added for this; it
+   fell out of using the existing record as the medium.
+
+No new key type and no `classify()` change. `QUESTION#*` is human-authored, so
+overwriting is already legal, and an answer is exactly the human-authored thing
+that key is for.
+
+**What is still single-process.** `TripStore` reads its file once, at
+construction, so the poll sees a write made through the store the run is
+holding — which is the store the route is required to use anyway (CLAUDE.md: a
+watcher shares the run's store). A worker elsewhere would additionally need the
+store to re-read. That is now the only piece missing, where it used to be the
+whole mechanism.
+
+**The timeout is deferrable-only, and that is not a compromise.** A question
+the plan can proceed without defers itself after five minutes, so a visitor who
+closes the tab does not hold a run open. A question it cannot proceed without
+waits without a deadline: the value cannot be defaulted and a recorded question
+is never re-asked, so a timeout there would either invent an answer or end a
+run over something that was answerable up front. Which is what the next part is
+for.
+
+### The three elicitations moved to the submit form
+
+`bag_capacity_grams`, `laundry_preference` and `rental_openness` have no other
+source, `write_itinerary` refuses an itinerary without them, and `askUser`
+forces `deferrable: false` on all three. On the web that meant a run opened and
+then stopped on a question nobody could skip.
+
+The form now collects them and `startRun` files them as answered `QUESTION#*`
+records before the pipeline starts. CLAUDE.md's rule is that L1 must not
+*default* them — not that a terminal has to collect them — so this is the same
+elicitation through a different surface, enforced by exactly the same checks:
+`askUser` finds the record and returns the answer, `write_itinerary` reads the
+same three keys. **The mechanism was already there**; nothing was relaxed to
+make room for it.
+
+Two things came out of building it:
+
+- A test that asked `bag-capacity` through the asker started failing, because
+  the answer was already on file and the question never became pending. The
+  failure was the feature working. The test asks `work-hours` now.
+- `REQUIRED_ELICITATIONS` moved to `src/elicitations.ts`. It lived in
+  `tools/handlers.ts`, and importing it into the web app would have pulled Zod
+  and every schema onto the read path a stored plan is served from — not an
+  Agent SDK reach, but the same mistake one size down. `handlers.ts` re-exports
+  it, so the stages and tests find it where they always did.
+
+`buildTask` now tells L1 which of the three are already answered and their
+values. Only turns are at stake — `ask_user` would return "already answered"
+either way — but that is three turns per visitor run.
+
+### Trip ids carry random bytes, and the catalogue is a separate directory
+
+`tripIdFrom` slugged the name, so `/trips/paris-trip` was something a stranger
+could type. With no accounts the URL is the capability, so it now ends in four
+random bytes. That also replaces the timestamp the unnamed case carried, which
+existed so the same text pasted twice was two trips rather than a refusal.
+
+`listTrips` read the whole state directory, so a visitor's trip would have been
+on the home page the moment it started. `PUBLISHED_DIR` splits the two:
+
+- unset — one directory, everything in it listed, in-flight runs included. A
+  single-user install should show its own trips, and nothing changes.
+- set — the catalogue is that directory alone. A visitor trip is in `STATE_DIR`
+  and reachable only by its own URL. Runs only ever construct a store in
+  `STATE_DIR`, so the published plans cannot be overwritten, re-run or renamed.
+
+That makes isolation a property of the layout rather than a rule a caller has to
+remember, which is the only kind worth having. `TripStore` also takes a
+`readOnly` flag and published state is opened with it: no read path flushes, so
+it guards against a future one rather than anything today — but "nothing writes
+to the published plans" is the guarantee, and the store is where it can be made
+true instead of asserted.
+
+### The read path still has no SDK on it, re-proven
+
+Adding an import to `jobs.ts` is how that regressed the first time, so it was
+checked rather than reasoned about. `scripts/read-path-check.ts` imports what
+the viewer imports and does what the viewer does; run it with the SDK moved
+aside and an import either resolves or it does not:
+
+    mv node_modules/@anthropic-ai/claude-agent-sdk{,.hidden}
+    npx tsx scripts/read-path-check.ts
+
+    read path loaded; listTrips: 3 trip(s)
+      banff-ski-trip: 3 legs, plan 16903 chars
+      trip-learn-french-and-ski: 6 legs, plan 18387 chars
+      trip-mount-baker: 3 legs, plan 15814 chars
+
+It is a script rather than a hand-run snippet because the read path grows one
+innocuous-looking import at a time, and an ad-hoc check cannot be repeated. The
+first draft of it tried to *inspect* the loaded module graph and silently always
+returned "clean" — a check that reads as authoritative and is not, which is the
+thing `src/tools/registry.ts` was deleted for.
+
+### What this does not do
+
+Still no access control, no spend cap, no queue, and a run still dies with the
+server process. Those are the next step and they are where the money is.
 
 ## Next
 

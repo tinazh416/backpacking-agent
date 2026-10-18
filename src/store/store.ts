@@ -22,9 +22,20 @@ export class TripStore {
   readonly tripId: string;
   private readonly file: string;
   private records = new Map<string, StateRecord>();
+  /**
+   * A store opened over state that is not ours to change: the published plans,
+   * which a deployment serves to anyone and no run may write to.
+   *
+   * The read paths never flush, so this guards against a future one that does
+   * rather than against anything today. It is here because "nothing writes
+   * there" is the isolation guarantee, and a guarantee that holds only while
+   * every caller remembers it is not one.
+   */
+  private readonly readOnly: boolean;
 
-  constructor(tripId: string, stateDir = 'state') {
+  constructor(tripId: string, stateDir = 'state', readOnly = false) {
     this.tripId = tripId;
+    this.readOnly = readOnly;
     this.file = join(stateDir, `${tripId}.json`);
     if (existsSync(this.file)) {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as { records: StateRecord[] };
@@ -45,6 +56,9 @@ export class TripStore {
    * and what to do instead, because a stage may see it as a tool result.
    */
   put(key: string, value: unknown, writtenBy: string): void {
+    if (this.readOnly) {
+      throw new Error(`${this.file} is published state and read-only. ${key} was not written.`);
+    }
     const lifecycle = classify(key);
     if (this.records.has(key)) {
       if (lifecycle === 'write-once') {
@@ -68,6 +82,9 @@ export class TripStore {
 
   /** Regenerable keys only. Used when a stage re-runs and replaces its own output. */
   invalidate(key: string): void {
+    if (this.readOnly) {
+      throw new Error(`${this.file} is published state and read-only. ${key} was not dropped.`);
+    }
     const lifecycle = classify(key);
     if (lifecycle !== 'regenerable') {
       throw new Error(`${key} is ${lifecycle} and cannot be invalidated.`);
@@ -90,6 +107,9 @@ export class TripStore {
   }
 
   flush(): string {
+    if (this.readOnly) {
+      throw new Error(`${this.file} is published state and read-only. Nothing was flushed.`);
+    }
     mkdirSync(dirname(this.file), { recursive: true });
     const payload = {
       trip_id: this.tripId,

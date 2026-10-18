@@ -132,11 +132,23 @@ set `READ_ONLY=1` and nothing else.
 | | Default | Why |
 |---|---|---|
 | `READ_ONLY` | off | `1` refuses both POST routes with 403. **Set it on anything public.** |
-| `STATE_DIR` | `state` | Where the plans are. Relative to the working directory, which is the WORKDIR. |
+| `STATE_DIR` | `state` | Where runs read and write. Relative to the working directory, which is the WORKDIR. |
+| `PUBLISHED_DIR` | unset | Plans to list on the home page. Unset, there is one directory and everything in it is listed. |
 | `PORT` | 3000 | Railway injects it; `next start` reads it. |
 
 `ANTHROPIC_API_KEY` is deliberately absent. It is needed to *produce* a plan,
 never to serve one.
+
+### Two directories, when other people can submit
+
+`PUBLISHED_DIR` exists for a deployment where visitors start their own runs.
+Set it and the home page lists that directory alone, while runs read and write
+`STATE_DIR`: one person's trip is never on another's home page, and nothing
+constructs a writable store over the published plans. Trip ids carry random
+bytes, so with no accounts the URL is what grants access to a trip.
+
+Unset — the single-user case, and the read-only image — there is one directory
+and nothing changes.
 
 ### Why READ_ONLY exists
 
