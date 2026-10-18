@@ -98,7 +98,11 @@ export class TripTooLarge extends Error {
 
 /** A run stopped because its own envelope ran out, not the stage's. */
 export class BudgetSpent extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Stages already cut short when the envelope ran out, plus the one that never started. */
+    readonly truncated: string[] = [],
+  ) {
     super(message);
     this.name = 'BudgetSpent';
   }
@@ -112,6 +116,16 @@ export interface RunOutcome {
   l5: L5Output;
   l6: L6Output;
   telemetry: RunTelemetry;
+  /**
+   * Stages the run's envelope cut short, in the order they were cut.
+   *
+   * Empty on a run that finished within its budget, which is every run with no
+   * `budgetUsd`. Non-empty means the plan is not the plan this trip would have
+   * produced with money left, and whoever shows it has to say so: from the
+   * outside a truncated stage and a finished one are indistinguishable, which
+   * is the whole reason this is reported rather than inferred.
+   */
+  truncated: string[];
 }
 
 export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
@@ -147,11 +161,26 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   // What every stage is allowed to do. The remaining budget is a function, not
   // a number, so a stage L6 re-runs reads the figure as it is then rather than
   // as it was when the pipeline started.
+  // Stages the envelope, rather than their own ceiling, cut short. Collected
+  // rather than inferred from the final cost: a run can finish a dollar under
+  // its envelope having already truncated L2.
+  const truncated: string[] = [];
   const limits: StageLimits = {
     signal: opts.signal,
     ...(opts.budgetUsd === undefined
       ? {}
-      : { remainingUsd: () => opts.budgetUsd! - recorder.spentUsd() }),
+      : {
+          remainingUsd: () => opts.budgetUsd! - recorder.spentUsd(),
+          onBudgetBound: (info) => {
+            if (!truncated.includes(info.stage)) {
+              truncated.push(info.stage);
+              console.warn(
+                `  [budget] ${info.stage} capped at $${info.remainingUsd.toFixed(2)} by the run's envelope, ` +
+                  `below its own ceiling of $${info.ceilingUsd.toFixed(2)}. The plan will be short.`,
+              );
+            }
+          },
+        }),
   };
 
   /**
@@ -167,8 +196,10 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
     if (opts.budgetUsd !== undefined) {
       const spent = recorder.spentUsd();
       if (opts.budgetUsd - spent <= 0) {
+        if (!truncated.includes(next)) truncated.push(next);
         throw new BudgetSpent(
           `the run's budget of $${opts.budgetUsd.toFixed(2)} is spent ($${spent.toFixed(2)} used); stopping before ${next}`,
+          truncated,
         );
       }
     }
@@ -285,5 +316,6 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
     l5: l5.output,
     l6: l6.output,
     telemetry,
+    truncated,
   };
 }

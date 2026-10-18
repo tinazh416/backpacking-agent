@@ -288,7 +288,7 @@ export async function runL5(
       abortController: dog.controller,
       permissionMode: 'bypassPermissions',
       maxTurns: MAX_TURNS,
-      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits),
+      maxBudgetUsd: budgetFor(MAX_BUDGET_USD, limits, 'L5'),
     },
   });
 

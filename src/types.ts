@@ -620,6 +620,15 @@ export interface RunState {
    * finished has no itinerary to short-circuit on.
    */
   trip_text?: string;
+  /**
+   * Set when the run's spend envelope cut a stage short, naming which.
+   *
+   * A plan produced this way is not the plan the trip would have had with money
+   * left, and nothing about the plan itself says so -- a research pass that
+   * stopped early and one that finished look the same. Whoever renders it has
+   * to lead with this.
+   */
+  truncated?: string;
   /** What L5 said at the end, in its own words. */
   narrative?: string;
 }

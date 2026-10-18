@@ -212,9 +212,14 @@ export function TripRun({ tripId }: { tripId: string }) {
         </section>
       )}
 
+      {trip.run?.truncated && (
+        <p className="truncated">{trip.run.truncated}</p>
+      )}
+
       {trip.plan && (
         <section>
-          <h2>{finished ? 'The plan' : 'The plan so far'}</h2>
+          <h2>{trip.run?.truncated ? 'The plan, cut short' : finished ? 'The plan' : 'The plan so far'}</h2>
+          {trip.run?.truncated && <p className="error">{trip.run.truncated}</p>}
           {!finished && (
             <p className="hint">
               This is the plan the questions are about. It is recomputed if an answer changes it.

@@ -287,11 +287,13 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
     ...(options.checkScale ? { checkScale: options.checkScale } : {}),
   })
     .then((outcome) => {
+      const truncated = truncationNote(outcome.truncated);
       if (!options.onEnd) {
         updateRun(store, {
           status: 'done',
           stage: null,
           pending: null,
+          ...(truncated ? { truncated } : {}),
           ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
         });
       } else {
@@ -301,7 +303,8 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
           status: 'done',
           stage: null,
           pending: null,
-          note: 'Finished.',
+          note: truncated ? 'Finished, but short.' : 'Finished.',
+          ...(truncated ? { truncated } : {}),
           ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
         });
       }
@@ -309,6 +312,18 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
     })
     .catch((err: unknown) => {
       console.error(`run ${tripId} failed: ${err instanceof Error ? err.message : String(err)}`);
+      // A run that ran out of money mid-pipeline leaves whatever plan it had
+      // got to, and that plan must not read as finished.
+      // Matched by name, not by `instanceof BudgetSpent`. Importing the class
+      // is a VALUE import from the orchestrator, which reaches the stages and
+      // the Agent SDK -- the one thing this module must not do. That exact
+      // regression has happened twice; see the note on the import above.
+      const budgetStop =
+        err instanceof Error && err.name === 'BudgetSpent'
+          ? (err as Error & { truncated?: string[] })
+          : undefined;
+      const truncated = budgetStop ? truncationNote(budgetStop.truncated ?? [], true) : undefined;
+      if (truncated) updateRun(store, { truncated });
       if (!options.onEnd) {
         // The stage that failed stays named: it is where the run stopped.
         updateRun(store, {
@@ -356,6 +371,24 @@ export function lastRunCost(store: TripStore): number {
   return store
     .list<RunTelemetry>(telemetryPrefix(store.tripId))
     .reduce((n, r) => n + r.cost_usd, 0);
+}
+
+
+/**
+ * The sentence shown above a plan the budget cut short.
+ *
+ * Written here rather than by the view because the view would have to infer it
+ * from a cost, and a run can finish under its envelope having already
+ * truncated L2. Only the pipeline knows, so only the pipeline says.
+ */
+function truncationNote(stages: string[] | undefined, stopped = false): string | undefined {
+  // Tolerates undefined: an outcome from an older shape, or from a caller that
+  // supplies its own pipeline, must not take the run down on the success path.
+  if (!stages || stages.length === 0) return undefined;
+  const which = stages.join(', ');
+  return stopped
+    ? `This plan is incomplete. The run reached its spending limit and stopped at ${which}, so what is below is as far as it got — not a finished plan.`
+    : `This plan is short. The run reached its spending limit, so ${which} ${stages.length === 1 ? 'was' : 'were'} cut off before finishing. Treat gaps and quantities as provisional.`;
 }
 
 export function postAnswer(
@@ -522,6 +555,13 @@ export interface TripSummary {
   name: string | null;
   status: TripView['status'];
   has_plan: boolean;
+  /**
+   * Legs on the trip. Here so the submit form can point at a published plan
+   * bigger than the size limit as the answer to "what about longer trips?" --
+   * found rather than hard-coded, so it stays true if the published set
+   * changes.
+   */
+  legs: number;
 }
 
 /**
@@ -557,6 +597,7 @@ export function listTrips(
           name: store.get<Trip>(metaKey(id))?.name ?? null,
           status: statusOf(id, readRun(store) ?? null),
           has_plan: store.has(matchKey(id)) && store.has(profileKey(id)),
+          legs: store.keys(legsPrefix(id)).filter(isLegKey).length,
         } satisfies TripSummary,
       ];
     });

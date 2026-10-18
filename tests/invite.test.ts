@@ -429,3 +429,47 @@ describe('one instance', () => {
     expect(claimInstance(controlDir)?.pid).toBe(process.pid);
   });
 });
+
+describe('a plan the budget cut short says so', () => {
+  it('records which stage was truncated, loudly, on a run that otherwise looks finished', async () => {
+    // What a stage sees when the envelope, not its own ceiling, is the cap.
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L2');
+      recordCost(opts.store!, 3);
+      // The orchestrator calls this through budgetFor; here it is called
+      // directly, because the point under test is what reaches the run record.
+      (opts as unknown as { onBudgetBound?: () => void }).onBudgetBound?.();
+      return { ...outcome('done'), truncated: ['L2'] } as unknown as RunOutcome;
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to finish', () => runState('visitor-a')?.status === 'done');
+
+    const state = runState('visitor-a')!;
+    expect(state.truncated).toContain('L2');
+    expect(state.truncated).toContain('spending limit');
+    // It is not allowed to read as finished.
+    expect(state.note).toBe('Finished, but short.');
+  });
+
+  it('says a stopped run is incomplete rather than short', async () => {
+    const run = async (opts: RunOptions): Promise<RunOutcome> => {
+      opts.onStage?.('L3');
+      recordCost(opts.store!, 20);
+      const err = new Error("the run's budget of $20.00 is spent ($20.00 used); stopping before L3");
+      err.name = 'BudgetSpent';
+      (err as Error & { truncated?: string[] }).truncated = ['L3'];
+      throw err;
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to end', () => (runState('visitor-a')?.error ?? '').length > 0);
+
+    expect(runState('visitor-a')?.truncated).toContain('incomplete');
+    expect(runState('visitor-a')?.truncated).toContain('L3');
+    // Settled at what it actually spent, so the cap stays honest.
+    expect(spend(readControl(controlDir)).settled_usd).toBeCloseTo(20, 2);
+  });
+});

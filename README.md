@@ -116,113 +116,108 @@ guard to the routes that spend — see Deploying the viewer. It runs under webpa
 (`--webpack`), not Turbopack: the pipeline imports `./x.js` for `./x.ts`, and
 only webpack can be told to resolve that.
 
-## Deploying the viewer
+## Deploying
 
-The image serves plans that already exist. It **cannot start a run**, and it
-carries **no model credentials** — there is nothing in it to call a model with.
+Two deployments from this one repository, and they are different products. Run
+either alone, or both at once from the same Git push — they share no state and
+neither can affect the other.
+
+|  | **Viewer** | **Interactive** |
+|---|---|---|
+| For | a link you send people who want to look | invited people planning their own trip |
+| Can | serve plans you have already produced | that, plus start a run behind an invite code |
+| Cannot | start anything, call a model, or write | run two things at once, or exceed its budget |
+| Model credentials | **none** | an API key |
+| Writable storage | none | a volume |
+| Cost of being wrong | nothing to spend | real money |
+
+The viewer is the one that is already live. Nothing in the interactive service
+changes it: they are separate services with separate environments, and the
+viewer's refusals (`READ_ONLY=1`) do not depend on anything the other does.
+
+### Viewer
+
+Serves plans that already exist. It **cannot start a run**, and carries **no
+model credentials** — there is nothing in it to call a model with.
 
     docker build -t solo-travel-agent .
     docker run --rm -p 3000:3000 solo-travel-agent
 
-Then http://127.0.0.1:3000. On Railway, a Git push builds the same Dockerfile;
-set `READ_ONLY=1` and nothing else.
+Then http://127.0.0.1:3000. On Railway, a Git push builds the same Dockerfile.
 
-### Environment
-
-| | Default | Why |
+| | Value | If you get it wrong |
 |---|---|---|
-| `READ_ONLY` | off | `1` refuses both POST routes with 403. **Set it on anything public.** |
-| `STATE_DIR` | `state` | Where runs read and write. Relative to the working directory, which is the WORKDIR. |
-| `PUBLISHED_DIR` | unset | Plans to list on the home page. Unset, there is one directory and everything in it is listed. |
-| `PORT` | 3000 | Railway injects it; `next start` reads it. |
+| `READ_ONLY` | `1` | Unset, a stranger can start a run — but with no API key it fails rather than spends. Set it anyway. |
+| `STATE_DIR` | `state` | The plans are at the image's WORKDIR; a wrong path serves an empty catalogue silently. |
+| `PORT` | injected by the host | `next start` reads it; 3000 is the fallback. |
+| `ANTHROPIC_API_KEY` | **absent** | It is needed to *produce* a plan, never to serve one. |
 
-`ANTHROPIC_API_KEY` is deliberately absent. It is needed to *produce* a plan,
-never to serve one.
+Plans are baked into the image at build time, so **new trips need a rebuild**.
+That is the intended shape: the agent runs on your machine, and deploying is
+how its output ships. `state/` is gitignored except for explicit negations, so
+shipping a plan is a deliberate act — add `!state/trip-whatever.json`.
 
-### Two directories, when other people can submit
+### Interactive
 
-`PUBLISHED_DIR` exists for a deployment where visitors start their own runs.
-Set it and the home page lists that directory alone, while runs read and write
-`STATE_DIR`: one person's trip is never on another's home page, and nothing
-constructs a writable store over the published plans. Trip ids carry random
-bytes, so with no accounts the URL is what grants access to a trip.
+Everything the viewer does, plus: invited people submit a trip and get a plan.
 
-Unset — the single-user case, and the read-only image — there is one directory
-and nothing changes.
+It needs an API key, a writable volume, and `READ_ONLY` off. Those three are
+exactly what the viewer deliberately does not have, which is why this is a
+second service rather than a setting on the first.
 
-## Letting invited people submit a trip
+| | Value | If you get it wrong |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | a key used for nothing else | Absent: every run fails at L1 having spent nothing. Shared with something else: you cannot revoke it independently. |
+| `READ_ONLY` | unset | Set, every run is refused with a 403 and the service is just a second viewer. |
+| `CONTROL_DIR` | `/data/control` | **This is the switch.** Unset, there are no codes, no queue and no cap, and anyone who finds the URL can spend your money. |
+| `STATE_DIR` | `/data/trips` | Must be on the volume, or every visitor trip is lost on restart. Must differ from `PUBLISHED_DIR`. |
+| `PUBLISHED_DIR` | `state` | The baked plans. If it equals `STATE_DIR`, visitor trips appear in the public catalogue. |
+| `DEMO_BUDGET_USD` | `60` | The whole budget, ever. Too high and a bug costs more than you meant. |
+| `RUN_BUDGET_USD` | `20` | What one run may spend, and what is reserved. Too low and plans come out truncated; too high and fewer runs fit. |
+| `MAX_LEGS` / `MAX_DAYS` | `4` / `16` | The size of trip it will plan, stated on the form. Larger means more research calls per run. |
+| `PORT` | injected by the host | As above. |
 
-A **second service**, from the same repository. The read-only viewer above stays
-exactly as it is; this one has credentials, a writable volume, and a gate.
+**One replica, and it is enforced.** The run slot, the codes and the spend
+ledger are state in one process behind a JSON file. A second instance refuses
+to serve and says so rather than running wrong.
 
-| | |
-|---|---|
-| `READ_ONLY` | **off** — this one starts runs |
-| `ANTHROPIC_API_KEY` | needed: this one calls a model |
-| `STATE_DIR` | a writable volume. Visitor trips. |
-| `PUBLISHED_DIR` | the baked plans, listed on the home page and never written |
-| `CONTROL_DIR` | a writable volume. Codes, ledger, queue. **This is the switch.** |
-| `DEMO_BUDGET_USD` | the whole budget. Default 60. |
-| `RUN_BUDGET_USD` | what one run may spend, and what is reserved. Default 20. |
-| `MAX_LEGS` / `MAX_DAYS` | the size of trip it will plan. Default 4 / 16. |
+#### The volume
 
-**One replica.** The run slot, the codes and the ledger are state in one
-process; a second instance refuses to serve and says so.
+One volume mounted at `/data`, holding two directories the container creates on
+first write:
 
-Codes are minted from the command line and shown once:
+    /data/trips     visitor trip state, one JSON file per trip
+    /data/control   control.json: hashed codes, the queue, the spend ledger
+
+Nothing else belongs there. The published plans stay in the image.
+
+#### What a visitor gets
+
+One code, one run. A second visitor sees their place in a queue, not a parallel
+run. A run nobody answers for ten minutes **parks**: it gives up the queue slot
+and its budget reservation, keeps its state and its question, and carries on
+from where it stopped when the answer arrives. The page is resumable by its URL
+throughout. Past sixty minutes a run is abandoned regardless, and past the
+budget runs refuse and say the demo budget is spent.
+
+A plan the budget cut short says so, at the top, in red. A truncated run and a
+finished one are otherwise indistinguishable from the outside.
+
+#### Codes
+
+Minted from the command line against the same `CONTROL_DIR` the service reads:
 
 ```bash
 CONTROL_DIR=./control npm run codes -- mint 5 --label friends
+CONTROL_DIR=./control npm run codes -- list
 ```
 
-`npm run codes -- list` shows which are used, what has been spent, and how many
-runs the remaining budget covers.
+The plaintext is printed **once** and never stored — only a SHA-256 goes in the
+file, so a leaked volume yields no working codes and there is no way to recover
+a code you lost. Mint another.
 
-### What a visitor gets
-
-One code, one run. A second visitor sees their place in a queue rather than a
-parallel run. A run nobody answers for ten minutes **parks**: it gives up the
-queue slot and its budget reservation, keeps its state and its question, and
-carries on from where it stopped when the answer arrives. The page is resumable
-by its URL throughout. Past sixty minutes a run is abandoned regardless.
-
-Past the budget, runs refuse and say the demo budget is spent.
-
-### Why READ_ONLY exists
-
-Locally the app binds `127.0.0.1`, and that loopback binding was the only thing
-stopping a stranger starting a run — which spends real money. A container has
-to bind `0.0.0.0` to be reachable at all, so the guard moved from the socket to
-the two routes that can spend: starting a run, and answering a question. Reads
-are untouched.
-
-It is off by default so local development is unchanged, and on in the image.
-
-### The plans are baked in, not mounted
-
-Nothing writes on a read-only deploy, so a volume would buy durability for
-writes that never happen. `COPY state ./state` puts them in the image at build
-time.
-
-That means **new trips need a rebuild**, which is the intended shape: the agent
-runs on your machine, and deploying is how its output ships.
-
-`state/` is gitignored except for two negated paths in `.gitignore`. To ship
-another trip, add a line:
-
-    !state/trip-whatever.json
-
-Without it the file is untracked, a Git-triggered build never sees it, and the
-viewer comes up without that trip and says nothing. Shipping a plan is an
-explicit act.
-
-### What the image cannot do
-
-Starting a run and answering a question both need the agent in the same
-process as the request — the job is fired inside the request, the pending
-question's resolver is an in-memory promise, and `openStore` prefers the live
-in-process store. Those three are why the agent stays local; they are written
-up in `RUN-NOTES.md` under "Deploying the viewer".
+`list` shows which codes are unused, claimed or spent, what the runs have cost,
+and how many runs the remaining budget covers.
 
 ## File layout
 

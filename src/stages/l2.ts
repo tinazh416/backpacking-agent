@@ -391,9 +391,16 @@ export async function runL2(
   }
 
   // What this run may still spend, not what a fan-out may spend in general.
+  const remaining = limits?.remainingUsd?.() ?? LIMITS.totalBudgetUsd;
+  if (remaining < LIMITS.totalBudgetUsd) {
+    // The run's envelope is the binding constraint here, not the fan-out's own
+    // ceiling. A research pass cut short by the budget produces fewer findings
+    // and otherwise looks exactly like one that finished.
+    limits?.onBudgetBound?.({ stage: 'L2', ceilingUsd: LIMITS.totalBudgetUsd, remainingUsd: remaining });
+  }
   const limitsForRun: PoolLimits = {
     ...LIMITS,
-    totalBudgetUsd: Math.max(0, Math.min(LIMITS.totalBudgetUsd, limits?.remainingUsd?.() ?? LIMITS.totalBudgetUsd)),
+    totalBudgetUsd: Math.max(0, Math.min(LIMITS.totalBudgetUsd, remaining)),
   };
   console.log(describeLimits(limitsForRun, jobs.length));
 

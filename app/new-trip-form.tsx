@@ -3,14 +3,22 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import Link from 'next/link';
 import { REQUIRED_ELICITATIONS } from '../src/elicitations.js';
 
-export function NewTripForm() {
+export interface NewTripFormProps {
+  /** Whether this deployment gates runs behind an invite code. */
+  inviteMode: boolean;
+  maxLegs: number;
+  maxDays: number;
+  /** A published plan larger than the limit, shown as proof the limit is a demo constraint. */
+  longerExample: { tripId: string; name: string | null; legs: number } | null;
+}
+
+export function NewTripForm({ inviteMode, maxLegs, maxDays, longerExample }: NewTripFormProps) {
   const router = useRouter();
   const [text, setText] = useState('');
   const [name, setName] = useState('');
-  // Only an invite deployment asks for this; the field is harmless where it is
-  // not needed, and the server decides, not the page.
   const [code, setCode] = useState('');
   // The three things no description can settle. They used to be asked mid-run,
   // one at a time, and none of them can be deferred -- so a run would open and
@@ -56,6 +64,23 @@ export function NewTripForm() {
 
   return (
     <form onSubmit={onSubmit} className="new-trip">
+      {inviteMode && (
+        <p className="limits">
+          This plans <strong>up to {maxLegs} legs and {maxDays} days</strong>. Research runs twice
+          for every leg, so legs are what a run costs, and this one is paid for out of somebody's
+          pocket.{' '}
+          {longerExample && (
+            <>
+              Longer trips work — this is{' '}
+              <Link href={`/trips/${longerExample.tripId}`}>
+                {longerExample.name ?? longerExample.tripId}
+              </Link>
+              , {longerExample.legs} legs — they are just not what a demo can pay for. Describe a
+              stretch of your trip rather than all of it.
+            </>
+          )}
+        </p>
+      )}
       <label>
         Trip description
         <textarea
@@ -80,8 +105,8 @@ export function NewTripForm() {
             placeholder="france-winter"
           />
         </label>
-        <label>
-          Invite code <span className="hint">(if you were given one)</span>
+        <label hidden={!inviteMode}>
+          Invite code <span className="hint">(you were sent one)</span>
           <input
             type="text"
             value={code}
@@ -108,12 +133,16 @@ export function NewTripForm() {
         ))}
       </fieldset>
       {error && <p className="error">{error}</p>}
-      <button type="submit" disabled={starting || text.trim().length === 0 || !answered}>
+      <button
+        type="submit"
+        disabled={starting || text.trim().length === 0 || !answered || (inviteMode && code.trim().length === 0)}
+      >
         {starting ? 'Starting...' : 'Start planning'}
       </button>
       <p className="hint">
         A run researches every leg of the trip. It takes several minutes and spends real money on
         model calls.
+        {inviteMode && ' One run happens at a time, so you may wait your turn.'}
       </p>
     </form>
   );

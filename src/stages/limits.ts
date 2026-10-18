@@ -40,6 +40,17 @@ export interface StageLimits {
    * one run from becoming an unbounded month.
    */
   remainingUsd?: () => number;
+  /**
+   * Called when the run's envelope, not the stage's own ceiling, is what caps
+   * this stage.
+   *
+   * It is the difference between a stage that finished and a stage that ran out
+   * of money, and from the outside those look identical: both return a profile,
+   * a plan, a set of findings. A plan truncated by the budget must say so
+   * loudly rather than reading as complete, and this is the only moment anyone
+   * can tell.
+   */
+  onBudgetBound?: (info: { stage: string; ceilingUsd: number; remainingUsd: number }) => void;
 }
 
 /**
@@ -50,9 +61,12 @@ export interface StageLimits {
  * understands, and the caller is responsible for not starting a stage it cannot
  * pay for — this only stops one that is already running from going further.
  */
-export function budgetFor(stageCeilingUsd: number, limits?: StageLimits): number {
+export function budgetFor(stageCeilingUsd: number, limits?: StageLimits, stage = 'stage'): number {
   const remaining = limits?.remainingUsd?.();
   if (remaining === undefined) return stageCeilingUsd;
+  if (remaining < stageCeilingUsd) {
+    limits?.onBudgetBound?.({ stage, ceilingUsd: stageCeilingUsd, remainingUsd: remaining });
+  }
   return Math.max(0, Math.min(stageCeilingUsd, remaining));
 }
 

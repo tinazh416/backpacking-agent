@@ -354,3 +354,21 @@ td {
 .status-parked {
   color: var(--accent);
 }
+
+/* The size limit, stated before anyone types rather than as a 400 afterwards. */
+.limits {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.92rem;
+}
+
+/* A plan the budget cut short must not read as a finished one. */
+.truncated {
+  margin: 1rem 0;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid var(--bad);
+  border-radius: 4px;
+  font-weight: 600;
+}
