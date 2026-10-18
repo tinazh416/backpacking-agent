@@ -132,7 +132,7 @@ Capacity is respected in v1 but not optimised against — that sits in v2.
 
 ## 7. Architecture
 
-Unchanged from v1. Five layers in the pipeline. §8a adds L6, a re-plan loop that runs the pipeline rather than sitting inside it — the five layers below are unchanged. Not five subagents — three of them are cheaper and more reliable as plain code or conversation.
+Six stages: five in the pipeline, one looping around them. The pipeline is unchanged from v1; L6 is new in v1.1 and additive, and no existing stage changes because of it. Not six subagents — three of them are cheaper and more reliable as plain code or conversation.
 
 | Layer | What it does | Mechanism | Why |
 |---|---|---|---|
@@ -142,6 +142,9 @@ Unchanged from v1. Five layers in the pipeline. §8a adds L6, a re-plan loop tha
 | **L3** | Generate a day-by-day attire profile from research alone | Main agent synthesis, strict output schema | Needs both 2.0 and 2.1 in one context |
 | **L4** | Map the user's actual wardrobe onto the profile | Deterministic code | A constraint-satisfaction join over a gear table. Model only for leftovers |
 | **L5** | Iterate with the user on gaps, cost, and concerns | Main agent conversation | Not an agent at all |
+| **L6** | Decide what a correction invalidated and re-run the stages it reaches | **A loop around the pipeline, not a step inside it.** Model names the topics; code computes the reach | Which subset of state a correction makes stale is not knowable in advance. **See §8a** — the distinction between a loop and a step is load-bearing and the detail is there |
+
+The first five run in order, once. L6 runs after them and may send earlier stages round again against the corrected picture — which is why it is the last row rather than a sixth step, and why §8a is a section of its own rather than a paragraph here. **Which** stages it reaches is §8a's subject and is not summarised here, because the summary is the part that would go stale.
 
 ### Fan out at leg level, not day level
 
@@ -461,7 +464,8 @@ Arithmetic and matching stay in code because they must be right every time. Judg
 - Technical mountaineering planning. Where a trip needs a capability rather than an item — glacier travel, roped teams, avalanche rescue — the agent names it, flags it, and recommends instruction or a guide. **Flagging is not refusing:** the trip is still planned and the technical gear still appears in the gap list, usually as `rent`. What the agent must not do is imply that owning the equipment confers the competence to use it.
 - Short single-destination and checked-luggage travel where capacity isn't binding.
 - Live pricing, retailer integration, booking.
-- Dashboard, GUI, multi-user, auth, mobile, sync.
+- Dashboard, mobile, sync.
+- **Accounts.** There is a browser front end (`app/`, §19) and a mode in which invited people submit their own trip behind a single-use code — so "GUI" and "multi-user" are no longer out, and this line said they were long after they had been built. What remains out is identity: no sign-in, no per-user data model, no tenancy. A visitor's trip is reachable by an unguessable URL and nothing else, which is a capability, not an account.
 - Reconciliation, post-trip logging, constrained optimisation — all `spec-v2.md`, all requiring history that doesn't exist yet.
 
 ### Solo by construction
@@ -563,6 +567,7 @@ v1's estimate of "roughly a day" for the forward flow was optimistic. It costed 
 | L3 profile synthesis | 8–12 hrs |
 | L4 join plus quantity arithmetic, with tests | 10–15 hrs |
 | L5 conversation loop | 8–12 hrs |
+| L6 re-plan loop — invalidation table, reach, replay | 10–15 hrs |
 | Glue, debugging, iteration | as much again |
 
 **Recommended vertical slice:** L1, a real state store, and the quantity arithmetic. Roughly two weekends. That demonstrates acceptance criteria 1 and 2 — the two that carry the supply chain argument — and it is the deterministic half of the system rather than the prompt-wrangling half.
@@ -572,6 +577,8 @@ v1's estimate of "roughly a day" for the forward flow was optimistic. It costed 
 Unchanged from v1. Built on the Claude Agent SDK with JSON files as state behind the interface a key-value store will later use. Trip state wants a store keyed `trip#leg#day`.
 
 **Guardrails:** cap subagent spawn depth, set a concurrency limit, set a budget ceiling. Cost is dominated by L2 fan-out.
+
+**Two deployments, since v1.1.** A read-only viewer that serves plans already produced — no credentials, no writes, and nothing in it that can spend — and an interactive one where invited people start their own run behind a single-use code, with one run at a time and a hard spend cap. The second needs the first's guardrails plus a per-run envelope, because the per-stage ceilings do not add up to a bounded number: L6 re-runs L3 and L5. The full environment for each is in the README; this section is the shape, not the checklist.
 
 ## 20. Acceptance fixture
 
