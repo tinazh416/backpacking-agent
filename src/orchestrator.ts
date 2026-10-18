@@ -28,6 +28,22 @@ import type { ProfileEntry, RunStage, RunTelemetry } from './types.js';
 import type { StageLimits } from './stages/limits.js';
 import { stoppedBy } from './stages/limits.js';
 
+/**
+ * The most a stage can still add once it has started, used as the bound on what
+ * an abort leaves unmeasured.
+ *
+ * Deliberately the same numbers the stages pass to `maxBudgetUsd`, stated here
+ * because the caller needs them before the stage runs. They are a ceiling the
+ * SDK enforces, not an estimate of a typical cost — the honest claim about an
+ * aborted call is "at most this", and over-counting is the only error that
+ * leaves a spend cap meaning something.
+ */
+const L1_CEILING_USD = 4;
+const L2_CALL_CEILING_USD = 2;
+const L3_CEILING_USD = 6;
+const L5_CEILING_USD = 4;
+const L6_CEILING_USD = 3;
+
 export interface RunOptions {
   tripText: string;
   tripId?: string;
@@ -86,6 +102,22 @@ export interface RunOptions {
    * before it; before L2 because L2 is where the money is.
    */
   checkScale?: (size: { legs: number; days: number }) => string | null;
+  /**
+   * What the run has spent, reported as it is spent rather than at the end.
+   *
+   * `measuredUsd` is money a completed `result` message accounted for. It only
+   * ever goes up, and it is correct even if the process is killed a moment
+   * later — which is the point: cost arrives only on a result message, so a
+   * stage aborted or killed mid-stream reports nothing at all, and a caller
+   * settling a budget from the return value settles zero for work that really
+   * happened.
+   *
+   * `unmeasuredBoundUsd` is the most the unit currently in flight could still
+   * add. Not an estimate of what it has spent — that is unknowable from an
+   * aborted stream — but a ceiling, because a ceiling is the only honest thing
+   * available and the only error direction that keeps a spend cap meaningful.
+   */
+  onSpend?: (spend: { measuredUsd: number; unmeasuredBoundUsd: number }) => void;
 }
 
 /** A run refused for being bigger than the caller is willing to pay for. */
@@ -165,12 +197,35 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   // rather than inferred from the final cost: a run can finish a dollar under
   // its envelope having already truncated L2.
   const truncated: string[] = [];
+
+  // Money accounted for by a completed result message, and the ceiling on what
+  // is in flight right now. Reported on every change, because the caller has to
+  // be able to settle a run that never returns.
+  let measuredUsd = 0;
+  let inFlightBoundUsd = 0;
+  const reportSpend = () =>
+    opts.onSpend?.({ measuredUsd, unmeasuredBoundUsd: inFlightBoundUsd });
+  /** Around a stage: its ceiling is at risk while it runs, and nothing after. */
+  const spending = async <T>(boundUsd: number, fn: () => Promise<T>): Promise<T> => {
+    inFlightBoundUsd = boundUsd;
+    reportSpend();
+    try {
+      return await fn();
+    } finally {
+      inFlightBoundUsd = 0;
+      reportSpend();
+    }
+  };
   const limits: StageLimits = {
     signal: opts.signal,
     ...(opts.budgetUsd === undefined
       ? {}
       : {
           remainingUsd: () => opts.budgetUsd! - recorder.spentUsd(),
+          onSpend: (delta) => {
+            measuredUsd += delta;
+            reportSpend();
+          },
           onBudgetBound: (info) => {
             if (!truncated.includes(info.stage)) {
               truncated.push(info.stage);
@@ -209,7 +264,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   console.log('\n[L1] extract legs and days -- real, one constrained call plus elicitation');
   const l1 = await recorder.around(
     'L1',
-    () => runL1(store, opts.tripText, tripId, opts.asker, limits),
+    () => spending(L1_CEILING_USD, () => runL1(store, opts.tripText, tripId, opts.asker, limits)),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
   keyCount += l1.keysWritten.length;
@@ -230,7 +285,12 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   console.log('\n[L2] research, both branches concurrent, fanned out across legs');
   const [attire, logistics] = await recorder.around(
     'L2',
-    () => runL2(store, tripId, limits, { skipResearched: opts.resume === true }),
+    // Bounded by one research call, not by the whole fan-out: every completed
+    // call reports its own cost, so a kill can only lose the one in flight.
+    () =>
+      spending(L2_CALL_CEILING_USD, () =>
+        runL2(store, tripId, limits, { skipResearched: opts.resume === true }),
+      ),
     ([a, b]) => ({ calls: [...(a.calls ?? []), ...(b.calls ?? [])], stubbed: a.stubbed }),
   );
   keyCount += attire.keysWritten.length + logistics.keysWritten.length;
@@ -250,7 +310,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
     console.log('\n[L3] attire profile from research, net of supplied equipment');
     const l3 = await recorder.around(
       'L3',
-      () => runL3(store, tripId, limits),
+      () => spending(L3_CEILING_USD, () => runL3(store, tripId, limits)),
       (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
     );
     keyCount += l3.keysWritten.length;
@@ -275,7 +335,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   console.log('\n[L5] present and iterate');
   const l5 = await recorder.around(
     'L5',
-    () => runL5(store, tripId, profile, l4.output, opts.asker, limits),
+    () => spending(L5_CEILING_USD, () => runL5(store, tripId, profile, l4.output, opts.asker, limits)),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );
   keyCount += l5.keysWritten.length;
@@ -289,12 +349,14 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   const l6 = await recorder.around(
     'L6',
     () =>
-      runL6(
-        store,
-        tripId,
-        l5.output.answers,
-        makeReplanRunner(store, tripId, profile, limits),
-        limits,
+      spending(L6_CEILING_USD, () =>
+        runL6(
+          store,
+          tripId,
+          l5.output.answers,
+          makeReplanRunner(store, tripId, profile, limits),
+          limits,
+        ),
       ),
     (r) => ({ metrics: r.telemetry, stubbed: r.stubbed, calls: r.calls }),
   );

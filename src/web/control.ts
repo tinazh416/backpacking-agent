@@ -108,10 +108,26 @@ export interface QueueEntry {
 
 export interface LedgerEntry {
   trip_id: string;
-  /** Held while the run is active, released when it parks or finishes. */
+  /**
+   * The envelope this run was given, so the reservation can shrink as real
+   * spend lands instead of being counted twice.
+   */
+  envelope_usd?: number;
+  /** What is still held against the cap for work not yet done. */
   reserved_usd: number;
-  /** Settled from telemetry. A parked run settles what it spent before parking. */
+  /** Money a completed result message accounted for. Only ever goes up. */
   actual_usd: number;
+  /**
+   * The ceiling on what an interrupted call could have spent without saying so.
+   *
+   * Cost arrives only on a `result` message, so a call aborted or killed
+   * mid-stream reports nothing — not zero, *nothing*. Recording zero is what
+   * lets a kill be free, and enough free kills make the cap count nothing.
+   * Recording a guess would launder an invention into a measurement. So the
+   * known-unknown is kept as what it is: an upper bound, counted against the
+   * cap, and shown separately from money we actually observed.
+   */
+  unmeasured_usd?: number;
   updated_at: string;
 }
 
@@ -333,7 +349,11 @@ export function mintCodes(count: number, label: string | undefined, dir = CONTRO
 // ---------------------------------------------------------------------------
 
 export interface Spend {
+  /** Observed: a result message said so. */
   settled_usd: number;
+  /** Not observed and not zero: the ceiling on interrupted calls. */
+  unmeasured_usd: number;
+  /** Held for work not yet done. */
   reserved_usd: number;
   committed_usd: number;
   cap_usd: number;
@@ -342,13 +362,16 @@ export interface Spend {
 
 export function spend(state: ControlState, cap = DEMO_BUDGET_USD): Spend {
   const settled = state.ledger.reduce((n, e) => n + e.actual_usd, 0);
+  const unmeasured = state.ledger.reduce((n, e) => n + (e.unmeasured_usd ?? 0), 0);
   const reserved = state.ledger.reduce((n, e) => n + e.reserved_usd, 0);
+  const committed = settled + unmeasured + reserved;
   return {
     settled_usd: settled,
+    unmeasured_usd: unmeasured,
     reserved_usd: reserved,
-    committed_usd: settled + reserved,
+    committed_usd: committed,
     cap_usd: cap,
-    remaining_usd: cap - settled - reserved,
+    remaining_usd: cap - committed,
   };
 }
 
@@ -369,7 +392,31 @@ export function entryFor(state: ControlState, tripId: string): LedgerEntry {
 /** Hold the envelope while the run is active. Call inside a mutate(). */
 export function reserve(state: ControlState, tripId: string, envelope = RUN_BUDGET_USD): void {
   const entry = entryFor(state, tripId);
-  entry.reserved_usd = envelope;
+  entry.envelope_usd = envelope;
+  entry.reserved_usd = Math.max(0, envelope - entry.actual_usd - (entry.unmeasured_usd ?? 0));
+  entry.updated_at = new Date().toISOString();
+}
+
+/**
+ * Record spend while the run is still going. Call inside a mutate().
+ *
+ * The reservation shrinks by what has landed, so the total held against the cap
+ * stays the envelope rather than growing as real spend arrives. A run killed
+ * after this has already been written loses only the call that was in flight.
+ */
+export function accrue(
+  state: ControlState,
+  tripId: string,
+  measuredUsd: number,
+  unmeasuredBoundUsd: number,
+): void {
+  const entry = entryFor(state, tripId);
+  // Monotonic: a later report that saw less has lost information, not spent
+  // less, and the ledger must never go down while a run is in flight.
+  entry.actual_usd = Math.max(entry.actual_usd, measuredUsd);
+  entry.unmeasured_usd = unmeasuredBoundUsd;
+  const envelope = entry.envelope_usd ?? RUN_BUDGET_USD;
+  entry.reserved_usd = Math.max(0, envelope - entry.actual_usd - entry.unmeasured_usd);
   entry.updated_at = new Date().toISOString();
 }
 
@@ -381,10 +428,35 @@ export function reserve(state: ControlState, tripId: string, envelope = RUN_BUDG
  * nobody answered has spent that money whether or not it ever finishes, and a
  * released reservation that forgot it would hand the same dollars out twice.
  */
-export function settle(state: ControlState, tripId: string, costUsd: number): void {
+export function settle(
+  state: ControlState,
+  tripId: string,
+  costUsd: number,
+  /**
+   * What an interrupted call may have spent without reporting it. Zero when the
+   * run ended cleanly, because then every call reported.
+   */
+  unmeasuredUsd = 0,
+): void {
   const entry = entryFor(state, tripId);
   entry.reserved_usd = 0;
   entry.actual_usd = Math.max(entry.actual_usd, costUsd);
+  entry.unmeasured_usd = unmeasuredUsd;
+  entry.updated_at = new Date().toISOString();
+}
+
+/**
+ * Replace a run's recorded cost with one somebody looked up.
+ *
+ * The only way to clear an unmeasured bound: an aborted call's real cost is not
+ * recoverable from here, but it is on the Anthropic console, and a bound that
+ * is known to be wrong should not go on holding budget.
+ */
+export function correct(state: ControlState, tripId: string, actualUsd: number): void {
+  const entry = entryFor(state, tripId);
+  entry.actual_usd = actualUsd;
+  entry.unmeasured_usd = 0;
+  entry.reserved_usd = 0;
   entry.updated_at = new Date().toISOString();
 }
 

@@ -17,7 +17,9 @@ import {
   CONTROL_DIR,
   DEMO_BUDGET_USD,
   RUN_BUDGET_USD,
+  correct,
   mintCodes,
+  mutate,
   readControl,
   spend,
 } from '../src/web/control.js';
@@ -28,6 +30,7 @@ function usage(): never {
       'Usage:',
       '  npm run codes -- mint <count> [--label <text>]',
       '  npm run codes -- list',
+      '  npm run codes -- settle <tripId> <usd>   record what a run really cost',
       '',
       'CONTROL_DIR must be set. It is the directory the deployment reads.',
     ].join('\n'),
@@ -68,15 +71,41 @@ function main(): void {
       console.log(`  ${c.hash.slice(0, 12)}…  ${c.label ?? '-'}  ${status}`);
     }
     console.log(
-      `\nspend: $${s.settled_usd.toFixed(2)} settled + $${s.reserved_usd.toFixed(2)} reserved ` +
-        `of $${s.cap_usd.toFixed(2)} — $${s.remaining_usd.toFixed(2)} left, ` +
+      `\nspend: $${s.settled_usd.toFixed(2)} measured` +
+        (s.unmeasured_usd > 0 ? ` + $${s.unmeasured_usd.toFixed(2)} unmeasured` : '') +
+        (s.reserved_usd > 0 ? ` + $${s.reserved_usd.toFixed(2)} reserved` : '') +
+        ` of $${s.cap_usd.toFixed(2)} — $${s.remaining_usd.toFixed(2)} left, ` +
         `which is ${Math.floor(s.remaining_usd / RUN_BUDGET_USD)} more run(s) at $${RUN_BUDGET_USD.toFixed(2)} each`,
     );
+    if (s.unmeasured_usd > 0) {
+      console.log(
+        '  "unmeasured" is a ceiling, not a cost. A call that was interrupted reported nothing,\n' +
+          '  and nothing is not zero. Look the real figure up and record it with `settle`.',
+      );
+      for (const e of state.ledger.filter((x) => (x.unmeasured_usd ?? 0) > 0)) {
+        console.log(
+          `    ${e.trip_id}: $${e.actual_usd.toFixed(2)} measured, up to $${(e.unmeasured_usd ?? 0).toFixed(2)} unaccounted`,
+        );
+      }
+    }
     console.log(`queue: ${state.queue.map((q) => `${q.trip_id} (${q.status})`).join(', ') || 'empty'}`);
     if (state.instance) {
       console.log(`instance: pid ${state.instance.pid}, last beat ${state.instance.heartbeat_at}`);
     }
     void DEMO_BUDGET_USD;
+    return;
+  }
+
+  if (command === 'settle') {
+    const tripId = rest[0];
+    const usd = Number(rest[1]);
+    if (!tripId || !Number.isFinite(usd) || usd < 0) usage();
+    mutate((state) => correct(state, tripId, usd));
+    const s = spend(readControl());
+    console.log(`${tripId}: recorded at $${usd.toFixed(2)}, nothing left unaccounted.`);
+    console.log(
+      `spend: $${s.settled_usd.toFixed(2)} of $${s.cap_usd.toFixed(2)} — $${s.remaining_usd.toFixed(2)} left`,
+    );
     return;
   }
 

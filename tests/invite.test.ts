@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { REQUIRED_ELICITATIONS } from '../src/elicitations.js';
+import { stoppedBy } from '../src/stages/limits.js';
 import type { RunOptions, RunOutcome } from '../src/orchestrator.js';
 import { questionKey, runKey, telemetryKey } from '../src/store/keys.js';
 import { TripStore } from '../src/store/store.js';
@@ -97,11 +98,35 @@ function recordCost(store: TripStore, costUsd: number, at = new Date().toISOStri
 }
 
 /**
- * Wire the runner to a fake pipeline.
+ * Ask through the asker the way a stage does, including what a stage does to
+ * the error when the run is aborted underneath it.
  *
- * The fake honours `opts.signal` the way a real stage does: an abort while it
- * is waiting on the asker throws, because that is exactly what parking does to
- * a run and the whole design depends on it ending rather than carrying on.
+ * This wrapping is the part the first version of these tests left out, and
+ * leaving it out hid a real defect for a whole build: the fake threw the abort
+ * reason straight through, so the runner found its own RunStopped at the top of
+ * the error and classified the park correctly. A real stage catches the SDK's
+ * abort and rethrows `stoppedBy(limits, 'L1')`, which wrapped the reason and
+ * lost it -- and a park classified as a failure is deleted from the queue, left
+ * at `awaiting_answer`, and cannot be revived by any answer.
+ *
+ * So the fake wraps too. A test that models the happy shape of an abort tests
+ * nothing about aborts.
+ */
+async function askLikeAStage(
+  opts: RunOptions,
+  q: Parameters<RunOptions['asker']>[0],
+  stage = 'L1',
+): Promise<string | null> {
+  try {
+    return await opts.asker(q);
+  } catch (err) {
+    if (opts.signal?.aborted) throw stoppedBy({ signal: opts.signal }, stage);
+    throw err;
+  }
+}
+
+/**
+ * Wire the runner to a fake pipeline.
  */
 function harness(fake: (opts: RunOptions) => Promise<RunOutcome>) {
   const launched: { tripId: string; resume: boolean }[] = [];
@@ -116,6 +141,7 @@ function harness(fake: (opts: RunOptions) => Promise<RunOutcome>) {
         signal: request.signal,
         budgetUsd: request.budgetUsd,
         checkScale: request.checkScale,
+        onSpend: request.onSpend,
         onEnd: request.onEnd,
         run: fake as unknown as NonNullable<Parameters<typeof startRun>[2]>['run'],
       });
@@ -160,7 +186,7 @@ describe('parking, and the property it rests on', () => {
     const run = async (opts: RunOptions) => {
       opts.onStage?.('L5');
       recordCost(opts.store!, 4.25);
-      await opts.asker(question('ski-pass'));
+      await askLikeAStage(opts, question('ski-pass'));
       return outcome('finished');
     };
     harness(run);
@@ -197,7 +223,13 @@ describe('parking, and the property it rests on', () => {
       recordCost(opts.store!, 4.25);
       // Goes through askUser, so the short-circuit is in the path under test
       // rather than mocked around.
-      const r = await askUser(opts.store!, 'visitor-a', question('ski-pass'), opts.asker, 'L5');
+      const r = await askUser(
+        opts.store!,
+        'visitor-a',
+        question('ski-pass'),
+        (q) => askLikeAStage(opts, q, 'L5'),
+        'L5',
+      );
       seen.push(r.answer ?? null);
       return outcome('finished');
     };
@@ -230,7 +262,7 @@ describe('parking, and the property it rests on', () => {
     const run = async (opts: RunOptions) => {
       opts.onStage?.('L5');
       recordCost(opts.store!, 4);
-      await opts.asker(question('ski-pass'));
+      await askLikeAStage(opts, question('ski-pass'));
       return outcome();
     };
     harness(run);
@@ -264,7 +296,7 @@ describe('parking, and the property it rests on', () => {
       opts.onStage?.('L2');
       recordCost(opts.store!, 9);
       await new Promise((r) => setTimeout(r, 50));
-      if (opts.signal?.aborted) throw opts.signal.reason;
+      if (opts.signal?.aborted) throw stoppedBy({ signal: opts.signal }, 'L2');
       return outcome();
     };
     harness(run);
@@ -471,5 +503,103 @@ describe('a plan the budget cut short says so', () => {
     expect(runState('visitor-a')?.truncated).toContain('L3');
     // Settled at what it actually spent, so the cap stays honest.
     expect(spend(readControl(controlDir)).settled_usd).toBeCloseTo(20, 2);
+  });
+});
+
+describe('the ledger does not undercount a run that never returns', () => {
+  it('charges spend reported while running, even when the stage reports $0 on abort', async () => {
+    // The shape of the real defect. An aborted query() emits no result
+    // message, so the stage's own total is $0 for work that really happened --
+    // the first live park recorded exactly that. What stands instead is what
+    // was reported as it landed.
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L2');
+      opts.onSpend?.({ measuredUsd: 6.4, unmeasuredBoundUsd: 2 });
+      // Deliberately no telemetry record: this is the kill case, where the
+      // recorder never got to write one.
+      await askLikeAStage(opts, question('ski-pass'), 'L2');
+      return outcome();
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the question', () => runState('visitor-a')?.status === 'awaiting_answer');
+
+    // Mid-run the ledger already knows, and the reservation has shrunk to
+    // match, so the envelope is counted once rather than twice.
+    const mid = spend(readControl(controlDir));
+    expect(mid.settled_usd).toBeCloseTo(6.4, 2);
+    expect(mid.committed_usd).toBeCloseTo(20, 2);
+
+    tick(Date.now() + 11 * 60_000, 10 * 60_000);
+    await until('the park', () => runState('visitor-a')?.status === 'parked');
+
+    const after = spend(readControl(controlDir));
+    expect(after.settled_usd).toBeCloseTo(6.4, 2);
+    // The call that was in flight reported nothing. That is not zero.
+    expect(after.unmeasured_usd).toBeCloseTo(2, 2);
+    expect(after.reserved_usd).toBe(0);
+    expect(after.remaining_usd).toBeCloseTo(60 - 8.4, 2);
+  });
+
+  it('settles a run the process never finished, on the next boot', async () => {
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L2');
+      opts.onSpend?.({ measuredUsd: 5, unmeasuredBoundUsd: 2 });
+      recordCost(opts.store!, 5);
+      // Never returns: the process is about to go.
+      await new Promise(() => {});
+      return outcome();
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the spend to land', () => spend(readControl(controlDir)).settled_usd > 0);
+
+    // The container goes away mid-run: no onEnd, no settle.
+    resetRunner();
+    harness(async () => outcome());
+    expect(reconcileOnBoot()).toContain('visitor-a');
+
+    const after = spend(readControl(controlDir));
+    // Released, but not for free. This is the undercount the whole mechanism
+    // exists to stop: a redeploy is the same event as a kill.
+    expect(after.reserved_usd).toBe(0);
+    expect(after.settled_usd).toBeCloseTo(5, 2);
+    expect(after.remaining_usd).toBeLessThan(60);
+  });
+
+  it('revives a trip whose queue entry was lost but whose run record says it was going', async () => {
+    // A distinct trip id: the test above leaves a run that never resolves, so
+    // its entry in the jobs map is still live and would refuse a second run on
+    // the same id. That is correct behaviour, not a leak -- the run really is
+    // still going.
+    //
+    // What the misfiled park left behind: RUN still awaiting_answer, queue
+    // empty, code consumed. The owner has spent their code and can reach
+    // nothing, so boot puts it back as parked.
+    const run = async (opts: RunOptions) => {
+      opts.onStage?.('L1');
+      await askLikeAStage(opts, question('start-date'), 'L1');
+      return outcome();
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-orphan', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the question', () => runState('visitor-orphan')?.status === 'awaiting_answer');
+
+    // Forge the damage: drop the queue entry, leave the RUN record alone.
+    mutate((state) => {
+      state.queue = [];
+    }, controlDir);
+    resetRunner();
+    harness(run);
+
+    expect(reconcileOnBoot()).toContain('visitor-orphan');
+    expect(queueEntry(readControl(controlDir), 'visitor-orphan')?.status).toBe('parked');
+    expect(runState('visitor-orphan')?.status).toBe('parked');
+    // And it can now be answered and resumed, which is what was impossible.
+    expect(postAnswer('visitor-orphan', 'start-date', '2027-03-08', stateDir)).toEqual({ ok: true });
+    expect(resumeAfterAnswer('visitor-orphan')).toEqual({ ok: true });
   });
 });

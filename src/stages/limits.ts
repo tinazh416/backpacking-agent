@@ -17,10 +17,36 @@ export class StageAborted extends Error {
   constructor(
     readonly label: string,
     reason: string,
+    /**
+     * The caller's own reason object, kept rather than flattened to its text.
+     *
+     * It used to be dropped, and that silently converted every park into a
+     * failure: the runner classifies by looking for its own RunStopped, and
+     * after the wrap there was nothing to find. The run was deleted from the
+     * queue instead of parked, so no answer could ever bring it back.
+     */
+    options?: { cause?: unknown },
   ) {
-    super(`${label}: the run was stopped — ${reason}`);
+    super(`${label}: the run was stopped — ${reason}`, options);
     this.name = 'StageAborted';
   }
+}
+
+/**
+ * Walk an error's causes looking for one of a given shape.
+ *
+ * A stage wraps the caller's abort reason so the message names the stage, and
+ * the orchestrator may wrap again. Classification has to see through that: what
+ * matters is *why* the run stopped, and that is at the bottom of the chain, not
+ * the top.
+ */
+export function causeOf<T>(err: unknown, is: (e: unknown) => e is T): T | undefined {
+  let at: unknown = err;
+  for (let depth = 0; at !== undefined && at !== null && depth < 8; depth += 1) {
+    if (is(at)) return at;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
 }
 
 export interface StageLimits {
@@ -51,6 +77,19 @@ export interface StageLimits {
    * can tell.
    */
   onBudgetBound?: (info: { stage: string; ceilingUsd: number; remainingUsd: number }) => void;
+  /**
+   * Money that has definitely been spent, reported as soon as it is known.
+   *
+   * Cost reaches us only on a `result` message, and an aborted `query()` never
+   * emits one — so a stage that is killed or parked mid-stream reports nothing,
+   * and a run settled from its stage totals settles zero for work that really
+   * happened. Reporting each completed unit as it completes is what makes a
+   * kill lose at most one unit instead of everything.
+   *
+   * Called with the increment, not the total: L2 reports per research call, and
+   * only the caller knows what else is running.
+   */
+  onSpend?: (deltaUsd: number, unit: string) => void;
 }
 
 /**
@@ -92,5 +131,6 @@ export function stoppedBy(limits: StageLimits | undefined, label: string): Error
   // Already one of ours, carrying the reason the caller set. Pass it through so
   // the run records why rather than that it stopped.
   const given = limits?.signal?.reason;
-  return given instanceof StageAborted ? given : new StageAborted(label, reason);
+  if (given instanceof StageAborted) return given;
+  return new StageAborted(label, reason, { cause: given });
 }

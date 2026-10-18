@@ -276,6 +276,10 @@ export async function runL6(
       dog.tick();
       if (message.type === 'result') {
         costUsd = message.total_cost_usd ?? 0;
+        // As soon as it is known, not at the end of the stage: a caller
+        // settling a budget cannot wait for a return that an abort will
+        // never reach.
+        limits?.onSpend?.(costUsd, 'L6');
         turns = message.num_turns ?? 0;
         apiMs = message.duration_api_ms ?? 0;
         narrative = 'result' in message ? String(message.result ?? '') : '';

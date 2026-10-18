@@ -1346,6 +1346,102 @@ choice rather than a limitation — there is no mid-stage checkpoint, so resumin
 a run halfway through L2 would pay for it twice — but it is the remaining half
 of blocker 1 above.
 
+## The first real park, and the three things it found
+
+One live run, parked deliberately with `PARK_AFTER_MS=60000`. It cost about
+ninety seconds and found three defects that 15 passing tests had not.
+
+The report was that a dev-server recompile had killed a run after L1 and the
+ledger showed `$0.00` settled. The state said otherwise, and the difference
+mattered:
+
+- The run was **parked by the test**, not killed. The telemetry record says so:
+  `failed: "L1: the run was stopped — No answer for 1 minutes"`.
+- The three QUESTION records were the **form's elicitations**
+  (`written_by: web-form`), not evidence of an L1 conversation.
+- A telemetry record **was** written, and the settle path **did** read it. It
+  said `cost_usd: 0`.
+
+So neither of the two hypotheses was right, and the truth was worse than both.
+
+### 1. An aborted stage reports $0, so every park settled nothing
+
+Cost reaches us only on the SDK's `result` message. An aborted `query()` never
+emits one — the stream throws instead — so `costUsd` stays at its initial `0`
+and the stage records `cost_usd: 0, turns: 0, model: false` for a call that
+demonstrably happened: L1 had already asked `trip.start_date`, with a finding
+and four options, which is not something that comes free.
+
+That is not a hard-kill problem. **It is every park, every abandonment and
+every shutdown** — the normal paths, not the exceptional one.
+
+Three ways out, and only one of them is honest:
+
+- Settle zero. What we had. Enough interruptions and the cap counts nothing.
+- Settle a guess. Launders an invention into a measurement, in the ledger that
+  exists precisely so nobody has to guess.
+- Settle what was observed, and keep what was not as **a ceiling**.
+
+The third. `StageLimits.onSpend` reports each completed unit's cost the moment
+its result message lands — **per research call** in L2, per call elsewhere —
+and the runner writes it straight into the ledger, shrinking the reservation to
+match so the envelope is counted once rather than twice. What an interrupted
+call spent is recorded as `unmeasured_usd`: the unit's budget ceiling, which the
+SDK enforces, so it is a true upper bound rather than an estimate.
+
+The granularity is the point. Reporting per stage would leave L2's whole $18 at
+risk; per call leaves $2. `codes -- list` shows measured and unmeasured apart,
+and `codes -- settle <tripId> <usd>` records the real figure once somebody looks
+it up, because a bound known to be wrong should not go on holding budget.
+
+### 2. A park was being classified as a failure
+
+`controller.abort(new RunStopped('parked', ...))`, and the stage catches it and
+rethrows `stoppedBy(limits, 'L1')` so the message names the stage. `stoppedBy`
+flattened the reason to its text. The runner then asked
+`outcome.error instanceof RunStopped` — and the answer was no.
+
+The effect was not a worse message. The queue entry was **deleted** instead of
+parked, the RUN record was left at `awaiting_answer`, and the trip became
+unreachable: answering needs a parked run, resuming needs a queue entry, and it
+had neither. The visitor had spent their code on a trip nothing could revive.
+
+`StageAborted` carries `cause` now and `stopReasonOf` walks the chain.
+
+### 3. The tests could not have caught either, and that was the real defect
+
+The fake pipeline's asker threw `signal.reason` straight through, so the runner
+found its own `RunStopped` at the top of the error every time. The harness
+modelled the *shape of a successful abort* and so tested nothing about aborts.
+
+Fixed by giving the fake an `askLikeAStage` helper that wraps the way a stage
+wraps. Verified rather than assumed: reverting `stopReasonOf` to the
+`instanceof` check now fails three tests, where before it failed none.
+
+    × parks an unanswered run, releases the slot and the reservation
+    × resumes from stored state when the answer arrives, and does not re-ask
+    × stays parked and says so when the budget is spent
+
+### Boot reconciliation now settles, and revives orphans
+
+It used to zero every reservation and settle nothing, which is the undercount
+again by a second route — and on a host a redeploy *is* that event, deliberately
+and often. It now takes the larger of the ledger and what the trip's telemetry
+records say, and releases only the reservation.
+
+It also picks up **orphans**: a trip whose RUN record claims a run is in
+progress but which no queue entry covers. Those should not exist; defect 2 made
+them. Rather than leave the damage, boot re-files them as parked against the
+code that claimed them, which is what made the stranded Lisbon run answerable
+again:
+
+    revived: ["ten-days-in-lisbon-and-porto-in-march-20-14d43b26"]
+    status: parked
+    pending: trip.start_date
+
+Its `$0.00` stands until the real figure is looked up — the spend reporting
+that would have caught it did not exist when it ran.
+
 ## Next
 
 Build order from BUILD.md, unchanged: L4 real next (longest laundry-free run

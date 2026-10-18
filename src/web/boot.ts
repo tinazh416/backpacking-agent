@@ -38,6 +38,7 @@ export function boot(): void {
           signal: request.signal,
           budgetUsd: request.budgetUsd,
           checkScale: request.checkScale,
+          onSpend: request.onSpend,
           onEnd: request.onEnd,
         }),
     });

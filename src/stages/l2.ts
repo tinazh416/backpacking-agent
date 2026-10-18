@@ -256,6 +256,11 @@ async function researchOneLeg(
       if (message.type === 'result') {
         subtype = message.subtype;
         costUsd = message.total_cost_usd ?? 0;
+        // Per research call, which is the granularity that matters: L2 is
+        // most of the money and the longest window in which a redeploy can
+        // land. Reported here rather than when the fan-out returns, because
+        // the fan-out does not return when it is aborted.
+        limits?.onSpend?.(costUsd, `${branch} ${leg.leg_id}`);
         turns = message.num_turns ?? 0;
         apiMs = message.duration_api_ms ?? 0;
         resultText = 'result' in message ? String(message.result ?? '') : '';

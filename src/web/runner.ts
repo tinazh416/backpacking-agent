@@ -31,6 +31,8 @@
  */
 
 import { REQUIRED_ELICITATIONS } from '../elicitations.js';
+import { causeOf } from '../stages/limits.js';
+import { existsSync, readdirSync } from 'node:fs';
 import { telemetryPrefix } from '../store/keys.js';
 import { TripStore } from '../store/store.js';
 import type { RunTelemetry } from '../types.js';
@@ -38,6 +40,7 @@ import { writeAnswer } from './asker.js';
 import {
   ABANDON_AFTER_MS,
   CONTROL_DIR,
+  accrue,
   MAX_DAYS,
   MAX_LEGS,
   PARK_AFTER_MS,
@@ -76,7 +79,24 @@ export interface LaunchRequest {
   signal: AbortSignal;
   budgetUsd: number;
   checkScale: (size: { legs: number; days: number }) => string | null;
-  onEnd: (outcome: { error?: unknown; costUsd: number }) => void;
+  /** Money as it lands, so a run that never returns has still been charged for. */
+  onSpend: (spend: { measuredUsd: number; unmeasuredBoundUsd: number }) => void;
+  onEnd: (outcome: { error?: unknown; costUsd: number; unmeasuredUsd?: number }) => void;
+}
+
+/**
+ * Why a run stopped, found by walking the error chain rather than matching the
+ * top of it.
+ *
+ * A stage wraps the abort reason so the message names the stage. That wrapping
+ * used to lose the RunStopped, and the effect was not a worse message: a parked
+ * run was classified as a failure, deleted from the queue, and left at
+ * `awaiting_answer` with nothing able to bring it back. The first real park
+ * found it; the tests did not, because the fake pipeline threw the abort reason
+ * straight through and never modelled a stage translating it.
+ */
+export function stopReasonOf(err: unknown): RunStopped | undefined {
+  return causeOf(err, (e): e is RunStopped => e instanceof RunStopped);
 }
 
 export type Launcher = (request: LaunchRequest) => { ok: true } | { ok: false; error: string };
@@ -327,6 +347,17 @@ export function pump(): void {
     signal: controller.signal,
     budgetUsd: RUN_BUDGET_USD,
     checkScale: scaleRefusal,
+    // Written through on every change. It is the only reason a run killed
+    // between here and its return has been paid for.
+    onSpend: ({ measuredUsd, unmeasuredBoundUsd }) => {
+      try {
+        mutate((state) => accrue(state, next.tripId, measuredUsd, unmeasuredBoundUsd), dir);
+      } catch {
+        // A ledger write that fails must not take the run down. The next
+        // report writes the running total again, so one lost write is not a
+        // lost dollar.
+      }
+    },
     onEnd: (outcome) => finish(next.tripId, outcome),
   });
 
@@ -341,12 +372,16 @@ export function pump(): void {
 // Ending
 // ---------------------------------------------------------------------------
 
-function finish(tripId: string, outcome: { error?: unknown; costUsd: number }): void {
+function finish(
+  tripId: string,
+  outcome: { error?: unknown; costUsd: number; unmeasuredUsd?: number },
+): void {
   const dir = dirOf();
   if (dir === undefined || !self.ctx) return;
   if (self.live?.tripId === tripId) self.live = undefined;
 
-  const stopped = outcome.error instanceof RunStopped ? outcome.error : undefined;
+  // Unwrapped, not matched at the top. See stopReasonOf.
+  const stopped = stopReasonOf(outcome.error);
   const parked = stopped?.kind === 'parked' || stopped?.kind === 'shutdown';
 
   mutate((state) => {
@@ -360,7 +395,11 @@ function finish(tripId: string, outcome: { error?: unknown; costUsd: number }): 
     }
     // Whatever happened, what it spent is spent. Releasing the reservation
     // without settling would hand the same dollars out a second time.
-    settle(state, tripId, outcome.costUsd);
+    //
+    // An interrupted run keeps its unmeasured bound: the call that was in
+    // flight reported no cost, and that is not the same as having cost
+    // nothing.
+    settle(state, tripId, outcome.costUsd, outcome.error ? (outcome.unmeasuredUsd ?? 0) : 0);
   }, dir);
 
   if (parked) {
@@ -499,6 +538,18 @@ export function reconcileOnBoot(): string[] {
         entry.status = 'parked';
         entry.parked_at = new Date().toISOString();
         found.push(entry.trip_id);
+        // Killed with no chance to settle. What it reported while running is
+        // already here; what it had in flight is not, and never will be.
+        // Releasing the reservation without keeping that bound is exactly the
+        // undercount this whole mechanism exists to stop -- a redeploy is the
+        // same event as a kill, and on a host it happens on purpose.
+        const ledger = state.ledger.find((e) => e.trip_id === entry.trip_id);
+        if (ledger) {
+          const fromDisk = recordedCost(entry.trip_id, self.ctx?.stateDir);
+          ledger.actual_usd = Math.max(ledger.actual_usd, fromDisk);
+          ledger.reserved_usd = 0;
+          ledger.updated_at = new Date().toISOString();
+        }
         continue;
       }
       if (entry.status === 'waiting') {
@@ -513,8 +564,28 @@ export function reconcileOnBoot(): string[] {
         state.queue = state.queue.filter((q) => q.trip_id !== entry.trip_id);
       }
     }
-    // No run is in flight, so no envelope is held. What each run spent stays.
+    // No run is in flight, so no envelope is held. What each run spent stays,
+    // including any bound on what a killed call never reported.
     for (const e of state.ledger) e.reserved_usd = 0;
+
+    // A run whose RUN record says it was going but which has no queue entry:
+    // an earlier park that was misfiled as a failure, or a crash between the
+    // two writes. Put it back so an answer can revive it, rather than leaving
+    // a trip whose owner spent their code and can reach nothing.
+    for (const orphan of orphanedTrips(self.ctx?.stateDir)) {
+      if (state.queue.some((q) => q.trip_id === orphan.tripId)) continue;
+      const code = state.codes.find((c) => c.claimed_by === orphan.tripId);
+      if (!code) continue;
+      state.queue.push({
+        trip_id: orphan.tripId,
+        status: 'parked',
+        code_hash: code.hash,
+        submitted_at: orphan.startedAt,
+        started_at: orphan.startedAt,
+        parked_at: new Date().toISOString(),
+      });
+      found.push(orphan.tripId);
+    }
     return found;
   }, dir);
 
@@ -532,6 +603,44 @@ export function reconcileOnBoot(): string[] {
     }
   }
   return parked;
+}
+
+
+/** What a trip's telemetry records say it cost. Zero when none were written. */
+function recordedCost(tripId: string, stateDir?: string): number {
+  try {
+    return costSoFar(new TripStore(tripId, stateDir));
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Trips whose RUN record claims a run is in progress but which no queue entry
+ * covers.
+ *
+ * They should not exist. They do when a park was misfiled as a failure, which
+ * deleted the queue entry and left the status untouched -- and the owner of
+ * such a trip has spent their code and can reach nothing, because answering
+ * needs a parked run and resuming needs a queue entry.
+ */
+function orphanedTrips(stateDir?: string): { tripId: string; startedAt: string }[] {
+  const dir = stateDir ?? 'state';
+  if (!existsSync(dir)) return [];
+  const found: { tripId: string; startedAt: string }[] = [];
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.json')) continue;
+    const tripId = file.slice(0, -'.json'.length);
+    try {
+      const run = readRun(new TripStore(tripId, dir));
+      if (run && (run.status === 'running' || run.status === 'awaiting_answer')) {
+        found.push({ tripId, startedAt: run.started_at });
+      }
+    } catch {
+      // A trip that will not open is not a reason to refuse to boot.
+    }
+  }
+  return found;
 }
 
 /** Stop the live run cleanly, so a shutdown parks rather than orphans. */

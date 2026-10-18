@@ -43,3 +43,9 @@ npm-debug.log*
 
 # Measurement scratch: per-leg A/B copies of trip state.
 .measure/
+
+# A local interactive deployment's own state. The control file holds the spend
+# ledger and code hashes, and visitor trips are other people's. Neither is a
+# fixture and neither ships.
+control/
+visitor-trips/

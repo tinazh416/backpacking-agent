@@ -176,6 +176,8 @@ export interface StartOptions {
   budgetUsd?: number;
   /** A size the caller refuses to pay for, applied after L1 and before L2. */
   checkScale?: (size: { legs: number; days: number }) => string | null;
+  /** Money as the run spends it, so a run that never returns is still charged for. */
+  onSpend?: (spend: { measuredUsd: number; unmeasuredBoundUsd: number }) => void;
   /**
    * Told how the run ended, with what it cost.
    *
@@ -184,7 +186,7 @@ export interface StartOptions {
    * slot knows which this was. Without it, this module records done or failed
    * as it always has.
    */
-  onEnd?: (outcome: { error?: unknown; costUsd: number }) => void;
+  onEnd?: (outcome: { error?: unknown; costUsd: number; unmeasuredUsd?: number }) => void;
 }
 
 export function startRun(tripId: string, tripText: string, options: StartOptions = {}): StartResult {
@@ -255,6 +257,12 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
   // The signal reaches the asker as well as the stages: parking aborts a run
   // exactly while it is waiting on a question, and a poll loop nobody stops
   // would outlive the run it belongs to.
+  // The last spend report the run made. On the failure path the stage totals
+  // are unreliable -- an aborted query() emits no result message, so the stage
+  // records $0 for work that really happened -- and this is what was observed
+  // before it stopped.
+  let lastSpend = { measuredUsd: 0, unmeasuredBoundUsd: 0 };
+
   const asker = webAsker(store, options.signal ? { signal: options.signal } : {});
   if (!readRun(store)) startRunState(store);
   // Filed before the pipeline starts, so L1 finds them on its first turn. Only
@@ -285,6 +293,14 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
     ...(options.budgetUsd === undefined ? {} : { budgetUsd: options.budgetUsd }),
     ...(options.resume === true ? { resume: true } : {}),
     ...(options.checkScale ? { checkScale: options.checkScale } : {}),
+    ...(options.onSpend
+      ? {
+          onSpend: (spend) => {
+            lastSpend = spend;
+            options.onSpend!(spend);
+          },
+        }
+      : {}),
   })
     .then((outcome) => {
       const truncated = truncationNote(outcome.truncated);
@@ -308,7 +324,7 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
           ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
         });
       }
-      options.onEnd?.({ costUsd: outcome.telemetry.cost_usd });
+      options.onEnd?.({ costUsd: Math.max(outcome.telemetry.cost_usd, lastSpend.measuredUsd) });
     })
     .catch((err: unknown) => {
       console.error(`run ${tripId} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -337,7 +353,14 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
         // pending question stays: parking must not clear what is being asked.
         updateRun(store, { error: err instanceof Error ? err.message : String(err) });
       }
-      options.onEnd?.({ error: err, costUsd: lastRunCost(store) });
+      // The bound on the call that was in flight, which reported nothing. A
+      // clean end has none; an abort or a budget stop does, and dropping it is
+      // the undercount.
+      options.onEnd?.({
+        error: err,
+        costUsd: Math.max(lastRunCost(store), lastSpend.measuredUsd),
+        unmeasuredUsd: lastSpend.unmeasuredBoundUsd,
+      });
     })
     .finally(() => {
       jobs.delete(tripId);
