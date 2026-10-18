@@ -469,6 +469,14 @@ export interface TripView {
   /** renderPlan's output, once there is a profile and a match to render. */
   plan: string | null;
   /**
+   * Whether this deployment gates runs behind an invite code.
+   *
+   * The page needs it to decide who it is talking to: operator advice such as
+   * `npm run resume` is noise to a visitor, and worse, it is an instruction
+   * they cannot follow.
+   */
+  invite_mode: boolean;
+  /**
    * Place in the queue, 1-based, or null when this trip is not waiting.
    *
    * Computed from control state on every read rather than stored on the RUN
@@ -562,6 +570,7 @@ export function readTrip(
     trip_id: tripId,
     name: trip?.name ?? null,
     status,
+    invite_mode: INVITE_MODE,
     queue_position: INVITE_MODE ? positionOf(readControl(), tripId) : null,
     run,
     written,

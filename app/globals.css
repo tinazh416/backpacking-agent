@@ -355,6 +355,13 @@ td {
   color: var(--accent);
 }
 
+/* Over, but not broken. Distinct from both 'failed' and 'paused', because the
+   three mean different things and the reader acts on the difference. */
+.status-abandoned,
+.status-interrupted {
+  color: var(--muted, inherit);
+}
+
 /* The size limit, stated before anyone types rather than as a 400 afterwards. */
 .limits {
   margin: 0 0 1rem;
@@ -371,4 +378,9 @@ td {
   border: 2px solid var(--bad);
   border-radius: 4px;
   font-weight: 600;
+}
+
+/* Waiting for the slot, not stopped. */
+.stage-queued .stage-mark {
+  color: var(--accent);
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TripView } from '../../../src/web/jobs.js';
 import type { PendingQuestion, RunStage } from '../../../src/types.js';
-import { STATUS_LABEL } from '../../status.js';
+import { STATUS_LABEL, acceptsAnswer, statusMessage } from '../../status.js';
 
 const POLL_MS = 2000;
 
@@ -17,14 +17,20 @@ const STAGES: { stage: RunStage; label: string }[] = [
   { stage: 'L6', label: 'Re-plan from your answers' },
 ];
 
-type StageMark = 'done' | 'running' | 'waiting' | 'stopped' | 'todo';
+type StageMark = 'done' | 'running' | 'waiting' | 'queued' | 'stopped' | 'todo';
 
 function markFor(index: number, trip: TripView): StageMark {
   if (trip.status === 'done') return 'done';
   const current = STAGES.findIndex((s) => s.stage === trip.run?.stage);
   if (index < current) return 'done';
   if (index > current) return 'todo';
-  if (trip.status === 'awaiting_answer') return 'waiting';
+  // A re-queued run keeps the stage it had reached, and that stage is not
+  // stopped -- it is waiting for the slot. Saying "stopped here" about work
+  // that is about to continue is the same small lie as the rest of this file.
+  if (trip.status === 'queued') return 'queued';
+  // Parked counts as waiting: the question is still open and the person can
+  // still answer it. Only a run that will not continue is 'stopped'.
+  if (trip.status === 'awaiting_answer' || trip.status === 'parked') return 'waiting';
   return trip.status === 'running' ? 'running' : 'stopped';
 }
 
@@ -32,6 +38,7 @@ const MARK_TEXT: Record<StageMark, string> = {
   done: 'done',
   running: 'running',
   waiting: 'waiting for you',
+  queued: 'waiting its turn',
   stopped: 'stopped here',
   todo: '',
 };
@@ -100,9 +107,9 @@ export function TripRun({ tripId }: { tripId: string }) {
 
   // Parked runs still show their question. That is the whole point of parking
   // rather than failing: the run gave up its turn, not its conversation.
-  const pending =
-    trip.status === 'awaiting_answer' || trip.status === 'parked' ? trip.run?.pending : null;
+  const pending = acceptsAnswer(trip) ? trip.run?.pending : null;
   const finished = trip.status === 'done' || trip.status === 'none';
+  const message = statusMessage(trip);
 
   return (
     <>
@@ -113,30 +120,23 @@ export function TripRun({ tripId }: { tripId: string }) {
       </p>
       {problem && <p className="error">{problem}</p>}
 
-      {trip.run?.note && trip.status !== 'done' && trip.status !== 'failed' && (
-        <p className={trip.status === 'parked' ? 'notice notice-parked' : 'notice'}>
-          {trip.run.note}
-          {trip.queue_position !== null && trip.status === 'queued' && (
+      {/* One message per state, from one table. See app/status.ts for why
+          these are not written inline any more. */}
+      {message && (
+        <p className={message.tone === 'error' ? 'error' : `notice notice-${trip.status}`}>
+          {message.text}
+          {trip.status === 'queued' && trip.queue_position !== null && (
             <> Position {trip.queue_position}.</>
           )}
+          {message.operatorHint && <> {message.operatorHint}</>}
         </p>
       )}
 
-      {trip.status === 'failed' && (
-        <p className="error">The run failed: {trip.run?.error ?? 'no reason was recorded.'}</p>
-      )}
-      {trip.status === 'interrupted' && (
-        <p className="error">
-          The server stopped while this run was in progress, so nothing is working on it now. What
-          had been written is below.
-          {trip.legs.length > 0 && (
-            <>
-              {' '}
-              The itinerary and any research are saved; <code>npm run resume {trip.trip_id}</code>{' '}
-              picks up from them.
-            </>
-          )}
-        </p>
+      {/* The reason, under the message, and only where there is one to give.
+          A failed run has an error; an abandoned one does not, because
+          nothing went wrong. */}
+      {trip.status === 'failed' && trip.run?.error && (
+        <p className="hint">Reason: {trip.run.error}</p>
       )}
 
       {pending && <QuestionForm key={pending.question_id} tripId={tripId} question={pending} onPosted={load} />}

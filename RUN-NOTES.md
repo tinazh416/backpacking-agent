@@ -1442,6 +1442,52 @@ again:
 Its `$0.00` stands until the real figure is looked up — the spend reporting
 that would have caught it did not exist when it ran.
 
+### 4. The copy that sent us down the wrong path
+
+The parked run's page said **"The server stopped while this run was in
+progress"**. It had not. That sentence is why the first hypothesis was a dev
+server recompile, and it cost twenty minutes before the state file settled it.
+
+It was a symptom of defect 2 — the misclassified park fell through to
+`interrupted`, and `interrupted`'s copy asserted a cause it did not know. But
+fixing the classification did not fix the copy, because the same lie was still
+reachable by two more routes: `finish()` wrote a terminal status **only on the
+parked branch**, so an abandoned or failed run stayed at `running` with nothing
+behind it, read as `interrupted`, and got the same sentence.
+
+Three changes:
+
+- **Every ending writes a terminal status.** `abandoned` is its own state, not
+  `failed`: nothing went wrong, it ran out of time, and telling someone their
+  run broke sends them looking for a bug that is not there.
+- **`interrupted` claims only what it knows** — that nothing is working on the
+  trip right now. A stopped server is one cause of that and was never the only
+  one; asserting it was is precisely what made the line false.
+- **The copy moved into one table**, `app/status.ts`. It was written inline in
+  separate branches, and nobody had ever read it as a set. That is the only way
+  the contradiction was going to be visible.
+
+`tests/status-copy.test.ts` holds each line to one rule: **true of this state
+and of no other**. It asserts every state is labelled, no two labels match, no
+two sentences match, parked and abandoned are never called failures, and
+`npm run resume` — an instruction only the machine's owner can follow — never
+reaches a visitor.
+
+Two smaller lies came out of reading them together. A re-queued run keeps the
+stage it had reached, and the stage list called that stage "stopped here" when
+it was about to continue; it says "waiting its turn" now. And a parked run was
+marked `stopped` in the progress list while its question was still open and
+answerable — it is `waiting`.
+
+Checked by rendering: one trip per state, served and read back.
+
+    state-parked-idle      paused              question shown
+    state-parked-shutdown  paused              question shown
+    state-abandoned        stopped — out of time
+    state-failed           failed              Reason: L3 ended with subtype ...
+    state-interrupted      not running
+    state-queued           waiting its turn
+
 ## Next
 
 Build order from BUILD.md, unchanged: L4 real next (longest laundry-free run

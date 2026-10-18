@@ -313,6 +313,32 @@ describe('parking, and the property it rests on', () => {
     expect(spend(state).reserved_usd).toBe(0);
     expect(spend(state).settled_usd).toBeCloseTo(9, 2);
     expect(runState('visitor-a')?.error).toContain('60-minute limit');
+
+    // Its own terminal state, and the page must not describe it as a crash.
+    // An abandoned run that stayed at `running` read as `interrupted`, whose
+    // copy asserted the server had stopped -- which it had not.
+    expect(runState('visitor-a')?.status).toBe('abandoned');
+    expect(runState('visitor-a')?.note).toContain('60-minute limit');
+    expect(runState('visitor-a')?.note?.toLowerCase()).not.toContain('server stopped');
+  });
+
+  it('gives a failed run a terminal status rather than leaving it looking interrupted', async () => {
+    const run = async (opts: RunOptions): Promise<RunOutcome> => {
+      opts.onStage?.('L3');
+      recordCost(opts.store!, 2);
+      throw new Error('L3 ended with subtype "error_max_turns".');
+    };
+    harness(run);
+    const [code] = mintCodes(1, 'test', controlDir);
+    submit({ code: code!, tripId: 'visitor-a', tripText: 'Lisbon.', elicited: ELICITED });
+    await until('the run to end', () => runState('visitor-a')?.status === 'failed');
+
+    const state = runState('visitor-a')!;
+    expect(state.error).toContain('error_max_turns');
+    expect(state.note?.toLowerCase()).not.toContain('server stopped');
+    // Terminal, so the view reports what happened rather than inferring that
+    // nothing is behind an in-progress run.
+    expect(['running', 'awaiting_answer']).not.toContain(state.status);
   });
 });
 

@@ -402,14 +402,34 @@ function finish(
     settle(state, tripId, outcome.costUsd, outcome.error ? (outcome.unmeasuredUsd ?? 0) : 0);
   }, dir);
 
+  // Every ending writes a terminal status. It used to write one only when the
+  // run parked, which left an abandoned or failed run sitting at `running` with
+  // nothing behind it -- and the page reads that as `interrupted` and says the
+  // server stopped. It had not. A status message that lies costs more than a
+  // missing one, so there is no path out of here that leaves the old one
+  // standing.
+  const store = new TripStore(tripId, self.ctx.stateDir);
   if (parked) {
-    const store = new TripStore(tripId, self.ctx.stateDir);
     updateRun(store, {
       status: 'parked',
       note:
         stopped?.kind === 'shutdown'
-          ? 'The server restarted while this was running. Nothing was lost — answer below and it picks up from what is saved.'
-          : 'Parked: nobody answered for a while, so it gave up its turn. Answer below and it carries on from where it stopped.',
+          ? 'The server stopped while this was running, so it gave up its turn. Nothing was lost — answer below and it picks up from what is saved.'
+          : 'Nobody answered for a while, so this gave up its turn to let other runs through. Answer below and it carries on from where it stopped.',
+    });
+  } else if (stopped?.kind === 'abandoned') {
+    // Not a failure: nothing went wrong, it ran out of time. Saying "failed"
+    // would send someone looking for a bug that is not there.
+    updateRun(store, {
+      status: 'abandoned',
+      pending: null,
+      note: stopped.message,
+    });
+  } else if (outcome.error) {
+    updateRun(store, {
+      status: 'failed',
+      pending: null,
+      note: 'This run stopped because something went wrong.',
     });
   }
 

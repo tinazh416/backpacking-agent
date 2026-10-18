@@ -594,12 +594,29 @@ export interface PendingQuestion {
  */
 export interface RunState {
   /**
-   * `queued`: submitted, waiting for the run slot. `parked`: it asked something
-   * nobody answered in time, so it gave the slot back. A parked run is not a
-   * failed one -- its state is on disk, the question is still pending, and an
-   * answer re-queues it.
+   * Every state is terminal or recoverable, and the page says which.
+   *
+   * `queued`: submitted, waiting for the run slot.
+   * `parked`: it asked something nobody answered in time, so it gave the slot
+   *   back. Not a failure -- state is on disk, the question is still pending,
+   *   and an answer re-queues it.
+   * `abandoned`: it passed its wall-clock limit and was stopped. Over, and not
+   *   coming back, but nothing went wrong -- which is why it is not `failed`.
+   * `failed`: something went wrong, and `error` says what.
+   *
+   * These are distinct because the page has to tell the person something true,
+   * and "it is paused and waiting for you" and "it ran out of time" and "it
+   * broke" are three different things to be told. Collapsing them is how a
+   * parked run came to be described as a server crash.
    */
-  status: 'queued' | 'running' | 'awaiting_answer' | 'parked' | 'done' | 'failed';
+  status:
+    | 'queued'
+    | 'running'
+    | 'awaiting_answer'
+    | 'parked'
+    | 'abandoned'
+    | 'done'
+    | 'failed';
   /** The stage in progress. Null before L1 starts and once the run has ended. */
   stage: RunStage | null;
   pending: PendingQuestion | null;

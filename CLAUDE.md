@@ -97,6 +97,10 @@ L6 invalidation obeys that list exactly: overwrite the regenerable keys freely, 
 
 **A watcher shares the run's store.** `runPipeline` takes `store` for this. A second `TripStore` on the same trip flushes its own copy of the records over the first one's.
 
+**Every ending writes a terminal status, and the page's copy lives in `app/status.ts`.** `queued`, `running`, `awaiting_answer`, `parked`, `abandoned`, `failed` and `interrupted` are seven different things to be told, and the reader acts on the difference. The rule each line is held to: **true of this state and of no other.**
+
+`finish()` used to write a status only on the parked branch, so an abandoned or failed run sat at `running` with nothing behind it — which the page reads as `interrupted`, whose copy asserted the server had stopped. It had not. That sentence cost two people twenty minutes of hunting a crash that never happened. **A status message that lies costs more than a missing one**: `interrupted` now claims only what it knows, which is that nothing is working on the trip right now. Keep the copy in the one table so it can be read as a set — that is the only way the contradiction was ever going to be visible, and `tests/status-copy.test.ts` asserts no two states say the same thing.
+
 **A parked run is not a failed one.** A run idle past `PARK_AFTER_MS` gives back the global run slot *and its budget reservation*, and keeps everything else: state on disk, question still pending, URL still working. An answer re-queues it and it restarts from disk. Do not make parking clear the pending question, and do not report it as `interrupted` — a visitor told their run died when it is sitting exactly where it should be will not come back.
 
 **Parking rests on `askUser`'s short-circuit, deliberately.** A resumed run reaches the same question, finds the `QUESTION#*` record already settled, and carries on without asking. That is the only reason tearing a run down and restarting it is affordable, so it is load-bearing rather than incidental: `tests/invite.test.ts` tests it on its own, with no runner around it. The same mechanism recovers a run a restart killed.
