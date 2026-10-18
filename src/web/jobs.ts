@@ -15,7 +15,12 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { runPipeline } from '../orchestrator.js';
+// TYPE ONLY, deliberately. A static import here reaches the orchestrator, the
+// stages and the Agent SDK, so merely rendering a stored plan would load the
+// whole agent. The read path -- readTrip and listTrips, which is all a
+// read-only deploy serves -- must pull in nothing but the store and
+// renderPlan. The value is imported lazily where a run actually starts.
+import type { runPipeline } from '../orchestrator.js';
 import { renderPlan } from '../l5/render.js';
 import type { L4Output } from '../stages/l4.js';
 import {
@@ -35,7 +40,35 @@ import { webAsker } from './asker.js';
 import type { AnswerResult, WebAsker } from './asker.js';
 import { readRun, startRunState, updateRun } from './run-state.js';
 
-const STATE_DIR = 'state';
+/**
+ * Where trip state lives. Relative paths resolve against the process's working
+ * directory, which is the app root locally and the WORKDIR in a container.
+ *
+ * Environment-driven so a read-only image can point at state baked in at build
+ * time without a volume. The default is what it has always been.
+ */
+const STATE_DIR = process.env.STATE_DIR ?? 'state';
+
+/**
+ * A viewer serves stored plans and starts nothing.
+ *
+ * It exists because the deployable configuration binds 0.0.0.0, and starting a
+ * run spends real money. Locally that was guarded by binding loopback; in a
+ * container that is not an option, so the guard moves to the routes that can
+ * spend. Off by default, so nothing about a local run changes.
+ */
+export const READ_ONLY = process.env.READ_ONLY === '1' || process.env.READ_ONLY === 'true';
+
+/** The refusal both mutating routes return, so they cannot drift apart. */
+export function readOnlyRefusal(): Response {
+  return Response.json(
+    {
+      error:
+        'This deployment is read-only: it serves plans that already exist and cannot start a run or answer a question. Run the agent locally and deploy its state.',
+    },
+    { status: 403 },
+  );
+}
 
 /** Also a file name and a key segment, so nothing that could be a path or contain '#'. */
 const TRIP_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -82,7 +115,11 @@ export interface StartOptions {
 
 export function startRun(tripId: string, tripText: string, options: StartOptions = {}): StartResult {
   const stateDir = options.stateDir ?? STATE_DIR;
-  const run = options.run ?? runPipeline;
+  // Resolved at call time, not import time. See the note on the import.
+  const run =
+    options.run ??
+    (async (opts: Parameters<typeof runPipeline>[0]) =>
+      (await import('../orchestrator.js')).runPipeline(opts));
 
   if (!isTripId(tripId)) {
     return { ok: false, error: `"${tripId}" is not a usable trip id. Lowercase letters, digits and hyphens.` };

@@ -1,4 +1,4 @@
-import { postAnswer } from '../../../../../src/web/jobs.js';
+import { READ_ONLY, postAnswer, readOnlyRefusal } from '../../../../../src/web/jobs.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,6 +7,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ tripId: string }> },
 ): Promise<Response> {
+  if (READ_ONLY) return readOnlyRefusal();
   const { tripId } = await context.params;
   const body = (await request.json().catch(() => null)) as
     | { question_id?: unknown; answer?: unknown }

@@ -939,6 +939,149 @@ baseline on the same state:
 Within run-to-run variance, which is what a revert should look like. The guard
 did not fire on this run, on any stage.
 
+
+## Deploying the viewer, and the three things that keep the agent local
+
+The web app splits cleanly in two. Serving a plan that already exists needs no
+model, no credentials and no writes. Producing one needs all three, in the
+server process. Everything below follows from that line.
+
+### Where the time actually goes
+
+Measured on the production build, locally. Both the France trip (824KB, 270
+keys, 709 profile entries) and Mount Baker (267KB, 102 keys, 87 entries).
+
+| | cold | warm (best of 20) |
+|---|---|---|
+| `/` home | 24ms | 19ms |
+| `/trips/<id>` shell | 18ms | 5ms |
+| `/api/trips/france` | 40ms | 12ms |
+| `/api/trips/mount-baker` | 10ms | 6ms |
+
+Attributed directly rather than inferred:
+
+| | France | Mount Baker |
+|---|---|---|
+| `readFileSync` | 2.4ms | 0.8ms |
+| `JSON.parse` | 1.9ms | 0.8ms |
+| store open (both) | 4.0ms | 1.1ms |
+| **`renderPlan`** | **0.4ms** | 0.1ms |
+| full `readTrip` | 5.7ms | 1.6ms |
+
+**Composing the plan is not a cost.** 0.4ms for 709 entries. Neither is the
+disk. The trip page is a 6KB shell and the client fetches the API, so a warm
+view is around 17ms end to end.
+
+### `listTrips` is linear in total state bytes — fix it past about fifty trips
+
+The home page opens a store for every trip, so it parses every state file on
+every load, and it is `force-dynamic` so nothing caches:
+
+     1 trip  (0.8 MB)     7ms
+     5 trips (4.1 MB)    24ms
+    10 trips (8.2 MB)    57ms
+    20 trips (16.5 MB)  112ms
+
+Clean linear, ~5ms per trip. At two trips this is irrelevant and it is not
+worth fixing now. A second arrives around 200 trips on this laptop; a free host
+is typically 2-4x slower on CPU and worse on cold disk, so call it 50-80 there.
+
+When it matters, the fix is small and does not need a new store: the summary
+needs only `name`, `status` and `has_plan`, so read the `META` and `RUN` keys
+rather than hydrating every record — or write a small index on flush.
+
+### Baking state into the image, and the one conflict
+
+Nothing writes on a read-only deploy, so a mounted volume would buy durability
+for writes that never happen. The state files are copied in at build time
+instead. `STATE_DIR` resolves a relative path against the process working
+directory, which is the container's WORKDIR, so `STATE_DIR=state` and
+`COPY state ./state` agree with no further work.
+
+**The conflict is `.gitignore`, not `STATE_DIR`.** `state/` is ignored, and
+Docker reads `.dockerignore`, not `.gitignore` — so a local `docker build`
+picks the plans up and bakes them in, which is what we want, while a
+**Git-triggered build on a host does not**: the host clones the repository, and
+the repository has no state. A deploy wired to a Git push ships an empty
+viewer and nothing says so.
+
+Two ways out, both deliberate: commit the specific trips that should ship (a
+`!state/trip-x.json` negation, so shipping a plan is an explicit act), or
+deploy from the working directory with `railway up` rather than from a push.
+Neither is chosen here; the Dockerfile and `.dockerignore` both carry the note.
+
+### The read path imports no SDK — proven, not asserted
+
+It did until this was fixed. `src/web/jobs.ts` had a static
+`import { runPipeline } from '../orchestrator.js'`, which reaches the stages
+and the Agent SDK, so merely rendering a stored plan loaded the whole agent.
+`runPipeline` appeared twice: once as a type (`run?: typeof runPipeline`) and
+once as a value. The type import is erased; the value is now resolved with a
+dynamic `import()` at the point a run actually starts.
+
+The proof is physical rather than inspectional: move
+`node_modules/@anthropic-ai/claude-agent-sdk` aside, load `readTrip` and
+`listTrips`, and render both trips.
+
+    SDK hidden
+    read path loaded with the SDK absent
+    listTrips: 3 trips
+      trip-learn-french-and-ski: 6 legs, plan 18387 chars
+      trip-mount-baker: 3 legs, plan 15814 chars
+
+Before the lazy import, that fails at module load.
+
+### Binding 0.0.0.0 needed a different guard
+
+Locally the app bound loopback, and the README's reason was that anyone who can
+reach it can start a run, and a run spends money. A container cannot bind
+loopback and still be reachable, so the guard moved from the socket to the
+routes that can spend: `READ_ONLY=1` makes `POST /api/trips` and
+`POST /api/trips/:id/answer` return 403, and leaves every read path alone. Off
+by default, so nothing local changes.
+
+Verified against the production build with `READ_ONLY=1 STATE_DIR=state
+PORT=3001`:
+
+    GET  /api/trips                        200
+    GET  /api/trips/trip-mount-baker       200, plan rendered
+    POST /api/trips                        403
+    POST /api/trips/trip-mount-baker/answer 403
+
+### The three blockers for an agent that is not on this machine
+
+Written down because they are a design change, not configuration, and each one
+is invisible until it bites.
+
+1. **The job runs in the request process.** `startRun` builds the store and the
+   asker, puts them in a module-level `jobs` map, and fires `void run(...)`.
+   There is no queue and no worker. A host that scales to zero, restarts, or
+   runs more than one instance loses the run — and with the pipeline in the web
+   process, a research fan-out competes with serving the page that is watching
+   it.
+
+2. **The pending question's resolver cannot be persisted.** The web `Asker`
+   hands out a promise and keeps its `resolve` in memory. `postAnswer` finds it
+   through the same `jobs` map. Nothing about that survives a process boundary,
+   so a separate agent process has no way to receive an answer, and the page
+   correctly reports `interrupted` rather than pretending. This is the hard one:
+   it needs the question to become a durable record and the answer a message,
+   which changes `Asker` from a function call into a protocol.
+
+3. **`openStore` prefers the live in-process store.** It returns
+   `jobs.get(tripId)?.store` when one exists, and falls back to disk otherwise.
+   That is correct today — one process, one store, and a second `TripStore` on
+   the same trip would flush its own copy over the first. With the agent
+   elsewhere, the viewer only ever sees disk, and disk only changes when the
+   agent flushes. The page would poll stale JSON with nothing indicating it is
+   behind.
+
+The shape of the fix, if it is ever wanted: the run becomes a job with its own
+lifecycle outside the request, questions become durable records rather than
+in-memory promises, and the viewer reads a store it never shares. Until then
+the honest configuration is the one built here — the agent runs where you are,
+and deploying is how its output ships.
+
 ## Next
 
 Build order from BUILD.md, unchanged: L4 real next (longest laundry-free run

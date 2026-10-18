@@ -1,0 +1,16 @@
+# The build context. Note what is NOT here: `state/`.
+#
+# `state/` is in .gitignore, which Docker does not read — so a local
+# `docker build` picks it up and bakes the plans in, which is the point. A
+# Git-triggered build on a host does not: the host clones the repository, and
+# the repository has no state. See RUN-NOTES, "Baking state into the image".
+
+node_modules
+.next
+.git
+.measure
+.env
+*.log
+
+# The scratch output of runs that are not meant to ship.
+state-test-*
