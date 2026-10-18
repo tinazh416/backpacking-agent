@@ -1582,3 +1582,38 @@ What breaks either way, stated plainly:
   that the *summary* is still L5's and is now labelled rather than rewritten —
   rewriting it needs a model call and a pass that can receive its answers, which
   is a larger change than this one.
+
+### `ran` had to be measured, not written down beside the code
+
+The first fix recorded `ran` correctly — each `ran.push` sat after its await,
+so the value was real. It was still the same mistake one level down: three
+`if (stages.includes(...))` blocks, each followed by its own push, is a second
+hand-maintained correspondence. Add a stage, forget the push, and the report
+is wrong again in exactly the original way.
+
+And a stage that threw took the whole pass with it, so `ran` was never reported
+at all — which meant the obvious test could not even be written.
+
+The runner is a table now: `Record<ReplanStage, Handler>`, iterated over
+`STAGES` in dependency order, with **one** site that appends to `ran` and it is
+after the handler returns. Adding a stage to `STAGES` is a compile error until
+it has a handler, so the table cannot fall behind the set.
+
+A failing stage is caught, recorded, and its dependents skipped rather than run
+against stale inputs. That last part surfaced something worth knowing:
+`applyInvalidation` drops keys **before** the runner is called, so a stage that
+fails leaves trip state missing what it was going to regenerate. The model is
+told so explicitly — silence there means it believes a plan exists that does
+not.
+
+Checked by breaking it: making the handler swallow its failure and push anyway
+fails four tests.
+
+    × leaves a stage that threw out of ran, and does not take the pass down
+    × tells the model what state is missing, since the keys were already dropped
+    × does not run what depended on the stage that failed
+    × still records the stages that did run alongside the one that did not
+
+The throwing stage is a real one, not an injected seam: L4 reads the itinerary
+out of trip state, so a store with a profile and no legs fails the way a
+half-invalidated trip actually would.

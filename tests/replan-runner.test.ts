@@ -11,7 +11,7 @@
  * are allowed to differ.
  */
 
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -125,4 +125,76 @@ describe('the reach table and the runner agree', () => {
     const named = new Set(Object.values(EFFECT_STAGES_FOR_TEST).flat());
     expect([...named].sort()).toEqual(['L3', 'L4', 'L5']);
   });
+});
+
+describe('ran is measured, not declared', () => {
+  /**
+   * A stage made to throw. L4 reads the itinerary out of trip state, so a store
+   * with a profile and no legs is a stage that fails for a real reason rather
+   * than an injected one -- no test seam, and the failure is the kind a
+   * corrupted or half-invalidated trip would actually produce.
+   */
+  function storeWhereL4Fails(): TripStore {
+    const dir = mkdtempSync(join(tmpdir(), 'replan-broken-'));
+    const store = new TripStore('broken-trip', dir);
+    store.put(profileKey('broken-trip'), [], 'L3');
+    store.flush();
+    return store;
+  }
+
+  it('leaves a stage that threw out of ran, and does not take the pass down', async () => {
+    const store = storeWhereL4Fails();
+    const result = await makeReplanRunner(store, 'broken-trip', [])(['L4', 'L5']);
+
+    // The property. L4 was planned, L4 threw, L4 is not in ran.
+    expect(result.ran).not.toContain('L4');
+    // And the pass reported rather than exploding, so the model learns why.
+    expect(result.summary).toContain('FAILED -- L4');
+  });
+
+  it('tells the model what state is missing, since the keys were already dropped', async () => {
+    const store = storeWhereL4Fails();
+    const result = await makeReplanRunner(store, 'broken-trip', [])(['L4']);
+    // applyInvalidation runs before the runner, so a stage that fails leaves a
+    // hole. Saying nothing means the model believes a plan exists.
+    expect(result.summary).toContain('now missing them');
+  });
+
+  it('does not run what depended on the stage that failed', async () => {
+    const store = storeWhereL4Fails();
+    const result = await makeReplanRunner(store, 'broken-trip', [])(['L4', 'L5']);
+
+    // L5 recomposes the plan from MATCH. L4 failed, so MATCH is whatever was
+    // left behind -- recomposing from it would present stale numbers as
+    // current, which is the failure this whole thread is about.
+    expect(result.ran).not.toContain('L5');
+    expect(result.plan).toBeUndefined();
+    expect(result.summary).toContain('something it depends on did not run');
+  });
+
+  it('still records the stages that did run alongside the one that did not', async () => {
+    // L5 alone succeeds on a real plan, so `ran` is not simply empty whenever
+    // anything goes wrong.
+    const { store, profile } = seeded();
+    const good = await makeReplanRunner(store, TRIP, profile)(['L5']);
+    expect(good.ran).toEqual(['L5']);
+
+    const bad = await makeReplanRunner(storeWhereL4Fails(), 'broken-trip', [])(['L4', 'L5']);
+    expect(bad.ran).toEqual([]);
+  });
+
+  it('has one place that appends to ran', () => {
+    // The structural claim, checked rather than left to a comment. Three `if`
+    // blocks each with their own push is a hand-maintained list that drifts
+    // the moment a stage is added -- the original bug one layer down.
+    //
+    // Completeness of the handler table is NOT checked here: it is
+    // `Record<ReplanStage, Handler>`, so adding a stage fails to compile until
+    // it is handled, and a source regex over that would be a weaker second
+    // check of something the compiler already guarantees.
+    const source = readFileSync(join(process.cwd(), 'src', 'l6', 'runner.ts'), 'utf8');
+    const pushes = source.match(/ran\.push\(/g) ?? [];
+    expect(pushes).toHaveLength(1);
+  });
+
 });

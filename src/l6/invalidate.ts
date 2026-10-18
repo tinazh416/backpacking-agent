@@ -141,6 +141,11 @@ const DOWNSTREAM: Record<ReplanStage, ReplanStage[]> = {
  * internally inconsistent: the numbers from one profile and the profile from
  * another.
  */
+/** What depends on a stage, for a caller that must skip them when it fails. */
+export function downstreamOf(stage: ReplanStage): ReplanStage[] {
+  return DOWNSTREAM[stage];
+}
+
 export function withDownstream(stages: ReplanStage[]): ReplanStage[] {
   const set = new Set<ReplanStage>();
   for (const s of stages) {
