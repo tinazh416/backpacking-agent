@@ -19,6 +19,8 @@ import type { TripStore } from '../store/store.js';
  * re-plan does silently.
  */
 export const STAGES = ['L3', 'L4', 'L5'] as const;
+// L5 is in the set and means recomposition. See EFFECT_STAGES below for why
+// that is a real reach rather than a label kept for tidiness.
 export type ReplanStage = (typeof STAGES)[number];
 
 export function isReplannable(stage: string): stage is ReplanStage {
@@ -42,12 +44,26 @@ export const EFFECT_NOTES: Record<FindingEffect, string> = {
   sourcing: 'where or whether to buy or rent changed -- dispositions only, arithmetic only',
 };
 
+/**
+ * `L5` here means **the plan the traveller is looking at**, not the
+ * conversation. The runner recomposes it with `renderPlan`; it does not re-ask
+ * anything, because L6 is invoked with L5's answers and an answer given inside
+ * a pass could not reach the pass that is running.
+ *
+ * Every effect reaches it, and that is not padding: any change to the
+ * arithmetic changes the numbers on the page, and a page showing figures the
+ * traveller's own correction has just superseded is the failure this whole
+ * loop exists to prevent.
+ */
 const EFFECT_STAGES: Record<FindingEffect, ReplanStage[]> = {
   demand: ['L3', 'L4', 'L5'],
   netting: ['L3', 'L4', 'L5'],
   quantities: ['L4', 'L5'],
   sourcing: ['L4', 'L5'],
 };
+
+/** For the test that holds this table and the runner to the same set. */
+export const EFFECT_STAGES_FOR_TEST = EFFECT_STAGES;
 
 /**
  * Topic prefix to effect. Longest match wins, and an unrecognised topic is

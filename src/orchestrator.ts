@@ -149,6 +149,14 @@ export interface RunOutcome {
   l6: L6Output;
   telemetry: RunTelemetry;
   /**
+   * Whether a correction recomputed the plan after L5 had described it.
+   *
+   * The caller needs it because L5's narrative is then prose about a plan that
+   * no longer exists, and presenting the two together without saying so is the
+   * same class of mistake as a status line that lies.
+   */
+  replanned: boolean;
+  /**
    * Stages the run's envelope cut short, in the order they were cut.
    *
    * Empty on a run that finished within its budget, which is every run with no
@@ -366,9 +374,27 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
   const stateFile = store.flush();
 
   const divider = '-'.repeat(74);
-  const report = l5.output.narrative
-    ? `${l5.output.report}\n\n${divider}\n${l5.output.narrative}`
-    : l5.output.report;
+
+  /**
+   * The plan as it stands now, not as L5 composed it.
+   *
+   * L5 renders the plan and then talks about it; L6 runs afterwards and can
+   * change the numbers underneath. Returning L5's copy handed back the figures
+   * the traveller's own answer had just corrected -- a laundry confirmation
+   * that took underwear from 15 to 9 still printed 15. The web view never had
+   * this problem because it calls renderPlan on every poll; the terminal did,
+   * because it printed a string captured earlier.
+   */
+  const replanned = l6.output.plan;
+  const narrative = l5.output.narrative
+    ? replanned
+      // The summary is L5's prose about the plan before the correction. Say so
+      // rather than letting it stand as a description of what is above it.
+      ? `${l5.output.narrative}\n\n(Written before your answers were applied. The plan above has been recomputed since.)`
+      : l5.output.narrative
+    : '';
+  const plan = replanned ?? l5.output.report;
+  const report = narrative ? `${plan}\n\n${divider}\n${narrative}` : plan;
 
   return {
     tripId,
@@ -379,5 +405,6 @@ export async function runPipeline(opts: RunOptions): Promise<RunOutcome> {
     l6: l6.output,
     telemetry,
     truncated,
+    replanned: replanned !== undefined,
   };
 }

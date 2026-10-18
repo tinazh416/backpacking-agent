@@ -63,17 +63,44 @@ export interface ReplanTrigger {
 }
 
 /** Supplied by the orchestrator. L6 calls stages, it does not import them. */
-export type StageRunner = (stages: ReplanStage[]) => Promise<string>;
+/** What a re-plan pass actually did, as against what it was asked to do. */
+export interface ReplanResult {
+  /** What to tell the model, including what was not run and why. */
+  summary: string;
+  /**
+   * Stages that really executed.
+   *
+   * Separate from the set that was planned because they are not the same, and
+   * reporting the plan as the outcome is how a pass that ran L4 alone came to
+   * be written up as having re-run L4 and L5.
+   */
+  ran: ReplanStage[];
+  /** The recomposed plan, when L5 was in the set and there was a plan to compose. */
+  plan?: string;
+}
+
+export type StageRunner = (stages: ReplanStage[]) => Promise<ReplanResult>;
 
 export interface L6Pass {
   reasoning: string;
+  /** What the invalidation plan said this change reaches. */
   stages: ReplanStage[];
+  /** What the runner actually re-ran. A subset of `stages`, and often smaller. */
+  ran: ReplanStage[];
   keysDropped: number;
   refused: number;
 }
 
 export interface L6Output {
   passes: L6Pass[];
+  /**
+   * The plan as it stands after the last pass, when a pass recomposed it.
+   *
+   * The caller's own copy was composed by L5, before the correction that
+   * started this loop, so showing it after a re-plan shows the traveller the
+   * numbers their answer has just changed.
+   */
+  plan?: string;
   /** Why the loop stopped. */
   stopped: string;
 }
@@ -86,6 +113,8 @@ export async function runL6(
   limits?: StageLimits,
 ): Promise<StageResult<L6Output>> {
   const passes: L6Pass[] = [];
+  // The plan as the last pass left it, when a pass recomposed one.
+  let replanned: string | undefined;
 
   if (triggers.length === 0) {
     // A real stop condition, and the commonest one: nothing the traveller said
@@ -185,11 +214,14 @@ export async function runL6(
           }
 
           const dropped = applyInvalidation(store, plan);
-          const summary = await rerun(plan.stages);
+          const outcome = await rerun(plan.stages);
+          const summary = outcome.summary;
+          if (outcome.plan !== undefined) replanned = outcome.plan;
 
           passes.push({
             reasoning: args.reasoning,
             stages: plan.stages,
+            ran: outcome.ran,
             keysDropped: dropped,
             refused: plan.refused.length,
           });
@@ -317,7 +349,7 @@ export async function runL6(
     stage: 'L6',
     stubbed: false,
     keysWritten: [],
-    output: { passes, stopped },
+    output: { passes, stopped, ...(replanned === undefined ? {} : { plan: replanned }) },
     telemetry: { cost_usd: costUsd, tool_calls: toolCalls, turns, max_turns: MAX_TURNS, api_duration_ms: apiMs, max_gap_ms: dog.maxGapMs },
   };
 }

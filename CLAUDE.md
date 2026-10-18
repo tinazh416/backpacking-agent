@@ -36,6 +36,12 @@ Where a trip needs skills rather than gear, L1 sets `scopeFlags`, names the capa
 
 **Reach is a property of the finding, not the branch.** `logistics:laundry` changes how many to carry and never whether the day needs it, so it reaches L4 and stops. `logistics:inclusions` changes what the profile subtracts, so it reaches L3. Both are L2.1. Treating a branch as one thing made a confirmed washing machine regenerate the whole profile for $3.17 while L6 was reasoning, correctly, that it should not. The mapping is `TOPIC_EFFECTS` in `src/l6/invalidate.ts`; an unclassified topic reaches everything.
 
+**L6's replannable set is L3, L4 and L5, and `L5` means the plan, not the conversation.** The runner recomposes it with `renderPlan` and hands it back; it does not re-enter L5. It must not: L6 is invoked *with* L5's answers, so an answer given inside a pass could not reach the pass that is running, and the question budget would reset every pass. A re-plan that did not reach L5 at all would leave the traveller reading the numbers their own correction had just superseded.
+
+**Report what ran, not what was planned.** `L6Pass` carries `ran` beside `stages` because they differ, and reporting the plan as the outcome is how a pass that ran L4 alone was written up as having re-run L4 and L5 — a claim that stood in RUN-NOTES until someone asked which path L5 had run by.
+
+**A not-re-run message is a tool result, not a log line.** The model reads it and acts on it, so it has to be true of the stage it is attached to. One generic message explaining that research is append-only could only ever reach L5 — `ReplanStage` excludes L2 — which made it false everywhere it appeared.
+
 **A re-plan cannot re-run research.** Appending findings under a new `as_of` is a refresh — `npm run resume` — not something a correction does silently. L6's replannable stages are L3, L4 and L5 only.
 
 **A decision only reaches the arithmetic if it carries `resolves`.** Prose is for the person; `resolves` is what L4 can read. A decision without it is inert — the traveller watches it be acknowledged and nothing changes.

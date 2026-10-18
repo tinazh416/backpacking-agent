@@ -346,10 +346,16 @@ laundry and could not have moved anything.
 | decisions carrying `resolves` | 0 of 3 | **1 of 5** |
 | profile | 599 entries | **599 entries, untouched** |
 
-L6 classified it `logistics:laundry` and re-ran **L4 and L5 only**, for $0.21.
+L6 classified it `logistics:laundry` and reached **L4 and L5 only**, for $0.21.
 Its own words: *"That is logistics:laundry and nothing else."* The profile was
 not regenerated, which is the whole point — the previous behaviour would have
 spent another $3 to arrive at the same 599 entries.
+
+> **Correction.** This said "re-ran L4 and L5". Only L4 ran. `makeReplanRunner`
+> has never run L5, and the line was printed from the *planned* stage set under
+> the word "re-ran" — the pass recorded `plan.stages`, not what executed, and
+> nothing compared the two. The $0.21 was L6's own classification call. See
+> "The L6 three-way mismatch" below.
 
 The chain that had never worked before: L5 recorded a decision carrying
 `resolves: {laundry_access, leg-2-val-thorens, occasional}`, L4 read it and gave
@@ -1495,3 +1501,84 @@ first, with the unit test), then L3, then L5, then L2.
 
 `npm test` still finds no test files. The handler checks were verified by hand;
 they should become real tests alongside the laundry-run calculation.
+
+## The L6 three-way mismatch, and what it was hiding
+
+Three places said three different things about which stages a re-plan re-runs:
+
+| | Said |
+|---|---|
+| `EFFECT_STAGES` | L3, L4, L5 |
+| `makeReplanRunner` | L3 and L4; everything else "NOT re-run" |
+| `CLAUDE.md` | L3, L4 and L5 |
+
+Against that, RUN-NOTES reported a live run that had "re-run L4 and L5 only".
+Either L5 ran by some path or the report was wrong.
+
+### The report was wrong, and the mechanism is worth keeping
+
+`makeReplanRunner` has never run L5 — not in its first commit, not since. The
+line came from `resume.ts`:
+
+    console.log(`  re-ran ${p.stages.join(', ')} -- ${p.reasoning}`);
+
+and `p.stages` was `plan.stages`, the set the invalidation table *named*. The
+pass recorded what was planned and printed it under the word "re-ran", and no
+code anywhere compared the planned set with the executed one. A pass that ran
+L4 alone reported two stages, that sentence went into these notes, and it stood
+until someone asked which path L5 had run by.
+
+`L6Pass` now carries `ran` beside `stages`, the runner returns it, and
+`resume.ts` prints `re-ran L4 (of L4, L5 reached)`.
+
+### The misdirected message was narrower and worse than it looked
+
+The not-re-run explanation said research is append-only and that re-running it
+is `npm run resume`. True of L2 — and **L2 cannot appear there**. `ReplanStage`
+is `'L3' | 'L4' | 'L5'`, L3 and L4 always run when named, so the only stage
+that message could ever reach was **L5**, the one stage it was false about.
+
+It is not a log line. It is a tool result the model reads and acts on, and it
+told the model that L5 had been skipped because of a property of research.
+TypeScript found this, not inspection: removing the L2 branch produced "this
+comparison appears to be unintentional... no overlap".
+
+### Does L5 belong in the replannable set?
+
+The question is not documentation. If L5 never re-runs, the plan the traveller
+is shown is the one L5 composed *before* the correction — so a laundry
+confirmation that took underwear from 15 to 9 would still print 15.
+
+That was true of the terminal and not of the web, which is why nobody caught
+it: `readTrip` calls `renderPlan` on every poll, so the browser always showed
+current numbers, while `runPipeline` returned `l5.output.report`, a string
+captured before L6 ran.
+
+**Re-running the conversation is the wrong fix.** L6 is invoked *with* L5's
+answers. An L5 re-entered from inside the loop would produce answers the
+current pass has no way to receive — the traveller says something and nothing
+happens, which is exactly the inert-decision failure `resolves` exists to
+prevent — and its question budget would reset on every pass, up to three.
+
+So **L5 stays in the set and means the presentation, not the conversation.** The
+runner recomposes the plan with `renderPlan`, which is deterministic and free,
+and hands it back; the orchestrator reports that rather than L5's copy. L5's
+narrative is prose about the superseded plan, so it is labelled rather than
+regenerated:
+
+    (Written before your answers were applied. The plan above has been
+    recomputed since.)
+
+What breaks either way, stated plainly:
+
+- **L5 out of the set.** The three sources agree, the runner is simple, and the
+  terminal keeps printing superseded numbers. The bug stays and the docs stop
+  pointing at it.
+- **L5 in, meaning conversation.** The traveller gets a fresh conversation about
+  the corrected plan — and answers given in it are silently dropped, costing
+  ~$0.50 a pass to produce them.
+- **L5 in, meaning recomposition.** What is built. The reach table is honest,
+  the plan is current, nothing is dropped, and it costs nothing. The limit is
+  that the *summary* is still L5's and is now labelled rather than rewritten —
+  rewriting it needs a model call and a pass that can receive its answers, which
+  is a larger change than this one.

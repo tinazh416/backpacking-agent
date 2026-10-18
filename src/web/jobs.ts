@@ -319,7 +319,11 @@ export function startRun(tripId: string, tripText: string, options: StartOptions
           status: 'done',
           stage: null,
           pending: null,
-          note: truncated ? 'Finished, but short.' : 'Finished.',
+          note: truncated
+            ? 'Finished, but short.'
+            : outcome.replanned
+              ? 'Finished. Your answers changed the plan, so it was recomputed after the summary was written.'
+              : 'Finished.',
           ...(truncated ? { truncated } : {}),
           ...(outcome.l5.narrative ? { narrative: outcome.l5.narrative } : {}),
         });

@@ -120,7 +120,14 @@ async function main(): Promise<void> {
   const record = recorder.finish(legCount);
   const stateFile2 = store.flush();
   for (const p of l6.output.passes) {
-    console.log(`  re-ran ${p.stages.join(', ')} -- ${p.reasoning}`);
+    // What ran, then what was asked for. These were one number printed as
+    // "re-ran", and a pass that planned L4 and L5 and ran only L4 was written
+    // up in RUN-NOTES as having re-run both.
+    const planned = p.stages.join(', ');
+    const ran = p.ran.length > 0 ? p.ran.join(', ') : 'nothing';
+    console.log(
+      `  re-ran ${ran}${ran === planned ? '' : ` (of ${planned} reached)`} -- ${p.reasoning}`,
+    );
   }
   if (l6.output.passes.length === 0) console.log(`  no re-plan: ${l6.output.stopped}`);
 
