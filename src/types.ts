@@ -562,7 +562,9 @@ export interface Question {
    * `open` is raised by the traveller rather than asked by the agent: something
    * they volunteered that maps to no decision target. It exists so an
    * unclassifiable statement is visible rather than dropped -- "silently
-   * ignored but classified" is still silently ignored.
+   * ignored but classified" is still silently ignored. `npm run data:snow`
+   * also raises one (written_by data:snow-exposure) when the warehouse finds a
+   * need no capability slot expresses, instead of a slot being invented.
    */
   status: 'deferred' | 'declined' | 'answered' | 'open';
   answer?: string;

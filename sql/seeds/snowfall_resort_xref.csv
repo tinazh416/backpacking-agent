@@ -1,0 +1,5 @@
+snowfall_resort,resort_id,basis
+Jackson Hole - Wyoming,26,"exact name 'Jackson Hole', United States. Note resorts.csv places it at 34.64,-98.68 (Oklahoma); see the resort_cell_without_snow_cover flag"
+Snowbird - Utah,185,"exact name 'Snowbird', United States"
+Telluride - Colorado,218,"exact name 'Telluride', United States"
+Whistler Blackcomb - BC Canada,54,"resorts.csv has one Canadian 'Whistler' entry and no 'Blackcomb'; one lift-linked ski area under two names. Manual match"

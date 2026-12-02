@@ -1,0 +1,709 @@
+# Travel ontology: the semantic layer over trip state and the snow warehouse.
+#
+# It formalizes vocabulary that already exists. Every class and property
+# below names something in src/types.ts, the trip state, or the gold tables,
+# and the comment says where. The activity types, climate bands and capability
+# slots at the end are generated from src/types.ts, and a test fails if they
+# drift. Nothing here is a new value.
+#
+# Instances (one trip, its matched resorts and their data) are written by
+#   npm run ontology:export <tripId>
+# to data/warehouse/rdf/, which is gitignored like the rest of the derived data.
+
+@prefix tr: <urn:backpacking-agent:travel#> .
+@prefix act: <urn:backpacking-agent:activity_type#> .
+@prefix climate: <urn:backpacking-agent:climate_band#> .
+@prefix slot: <urn:backpacking-agent:slot#> .
+@prefix src: <urn:backpacking-agent:source#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:backpacking-agent:travel> a owl:Ontology ;
+  rdfs:label "Travel planner and snow data ontology" .
+
+# ---------------------------------------------------------------------------
+# Classes: operational side (trip state)
+# ---------------------------------------------------------------------------
+
+tr:Trip a owl:Class ; rdfs:label "Trip" ;
+  rdfs:comment "Trip in src/types.ts; the META record." .
+tr:Leg a owl:Class ; rdfs:label "Leg" ;
+  rdfs:comment "Leg in src/types.ts; a LEG# record, written once by L1." .
+tr:Day a owl:Class ; rdfs:label "Day" ;
+  rdfs:comment "Day in src/types.ts; a LEG#...#DAY# record, written once by L1." .
+tr:ActivityType a owl:Class ; rdfs:label "Activity type" ;
+  rdfs:comment "Closed vocabulary ACTIVITY_TYPES. A day carries a list, never one value." .
+tr:ClimateBand a owl:Class ; rdfs:label "Climate band" ;
+  rdfs:comment "Closed vocabulary CLIMATE_BANDS." .
+tr:CapabilitySlot a owl:Class ; rdfs:label "Capability slot" ;
+  rdfs:comment "Closed vocabulary EQUIPMENT_SLOTS: a function, never a product or a count." .
+tr:ProfileEntry a owl:Class ; rdfs:label "Profile entry" ;
+  rdfs:comment "ProfileEntry in src/types.ts: one capability a day needs, from L3, net of what the leg provides." .
+tr:Item a owl:Class ; rdfs:label "Item" ;
+  rdfs:comment "Item in src/types.ts: something the traveller owns, from specs/wardrobe.json with inventory decisions applied." .
+tr:ResearchFinding a owl:Class ; rdfs:label "Research finding" ;
+  rdfs:comment "ResearchFinding in src/types.ts; inside an append-only RESEARCH# record keyed by as_of." .
+
+# ---------------------------------------------------------------------------
+# Classes: warehouse side (gold tables)
+# ---------------------------------------------------------------------------
+
+tr:Resort a owl:Class ; rdfs:label "Resort" ;
+  rdfs:comment "A row of gold.dim_resort." .
+tr:GridCell a owl:Class ; rdfs:label "Grid cell" ;
+  rdfs:comment "A 0.25 degree cell of snow.csv, identified by its centre (gold grid_cell_id)." .
+tr:Observation a owl:Class ; rdfs:label "Observation" ;
+  rdfs:comment "A measured value from a dataset." .
+tr:SnowCoverObservation a owl:Class ; rdfs:subClassOf tr:Observation ; rdfs:label "Snow cover observation" ;
+  rdfs:comment "A row of gold.fact_snow_cover_monthly: one grid cell, one month of 2022." .
+tr:SnowfallObservation a owl:Class ; rdfs:subClassOf tr:Observation ; rdfs:label "Snowfall observation" ;
+  rdfs:comment "gold.fact_snowfall_daily summarised per resort per calendar month, 2009 to 2017." .
+tr:Source a owl:Class ; rdfs:label "Source" ;
+  rdfs:comment "A dataset, as recorded in data/SOURCES.md and src/data/sources.ts." .
+tr:QualityIssue a owl:Class ; rdfs:label "Quality issue" ;
+  rdfs:comment "A row of gold.quarantine: a rule that fired on a source row." .
+tr:Comparison a owl:Class ; rdfs:label "Comparison" ;
+  rdfs:comment "Comparison in src/data/reconcile/conditions.ts: one quantity, research next to dataset." .
+
+# ---------------------------------------------------------------------------
+# Object properties
+# ---------------------------------------------------------------------------
+
+tr:hasLeg a owl:ObjectProperty ; rdfs:domain tr:Trip ; rdfs:range tr:Leg .
+tr:hasDay a owl:ObjectProperty ; rdfs:domain tr:Leg ; rdfs:range tr:Day .
+tr:inLeg a owl:ObjectProperty ; owl:inverseOf tr:hasDay .
+tr:activityType a owl:ObjectProperty ; rdfs:domain tr:Day ; rdfs:range tr:ActivityType ;
+  rdfs:comment "Day.activity_type. Repeated: a day has one or more." .
+tr:climateBand a owl:ObjectProperty ; rdfs:domain tr:Leg ; rdfs:range tr:ClimateBand .
+tr:providesOnSite a owl:ObjectProperty ; rdfs:domain tr:Leg ; rdfs:range tr:CapabilitySlot ;
+  rdfs:comment "Leg.equipment_provided_on_site. Netted out before L3 generates needs." .
+tr:forDay a owl:ObjectProperty ; rdfs:domain tr:ProfileEntry ; rdfs:range tr:Day .
+tr:capability a owl:ObjectProperty ; rdfs:domain tr:ProfileEntry ; rdfs:range tr:CapabilitySlot ;
+  rdfs:comment "ProfileEntry.capability_needed." .
+tr:satisfies a owl:ObjectProperty ; rdfs:domain tr:Item ; rdfs:range tr:CapabilitySlot ;
+  rdfs:comment "Item.satisfies: the slots an item can answer. What lets L4 join without a model." .
+tr:aboutLeg a owl:ObjectProperty ; rdfs:domain tr:ResearchFinding ; rdfs:range tr:Leg .
+tr:aboutDay a owl:ObjectProperty ; rdfs:domain tr:ResearchFinding ; rdfs:range tr:Day .
+tr:atResort a owl:ObjectProperty ; rdfs:domain tr:Leg ; rdfs:range tr:Resort ;
+  rdfs:comment "The dim_resort row a ski leg resolved to (src/data/resolve/match-resort.ts)." .
+tr:resortCandidate a owl:ObjectProperty ; rdfs:domain tr:Leg ; rdfs:range tr:Resort ;
+  rdfs:comment "A resort that fit an unresolved leg. Listed, not chosen." .
+tr:inGridCell a owl:ObjectProperty ; rdfs:domain tr:Resort ; rdfs:range tr:GridCell .
+tr:ofGridCell a owl:ObjectProperty ; rdfs:domain tr:SnowCoverObservation ; rdfs:range tr:GridCell .
+tr:ofResort a owl:ObjectProperty ; rdfs:domain tr:SnowfallObservation ; rdfs:range tr:Resort .
+tr:fromSource a owl:ObjectProperty ; rdfs:range tr:Source ;
+  rdfs:comment "Which dataset a resort, observation or quality issue came from." .
+tr:affectsResort a owl:ObjectProperty ; rdfs:domain tr:QualityIssue ; rdfs:range tr:Resort .
+tr:forLeg a owl:ObjectProperty ; rdfs:domain tr:Comparison ; rdfs:range tr:Leg .
+
+# ---------------------------------------------------------------------------
+# Datatype properties
+# ---------------------------------------------------------------------------
+
+tr:code a owl:DatatypeProperty ; rdfs:comment "The value as it appears in code and state." .
+tr:tripId a owl:DatatypeProperty ; rdfs:domain tr:Trip .
+tr:legId a owl:DatatypeProperty ; rdfs:domain tr:Leg .
+tr:dayId a owl:DatatypeProperty ; rdfs:domain tr:Day .
+tr:location a owl:DatatypeProperty ; rdfs:domain tr:Leg .
+tr:startDate a owl:DatatypeProperty ; rdfs:range xsd:date .
+tr:durationDays a owl:DatatypeProperty ; rdfs:range xsd:integer .
+tr:date a owl:DatatypeProperty ; rdfs:domain tr:Day ; rdfs:range xsd:date .
+tr:necessity a owl:DatatypeProperty ; rdfs:domain tr:ProfileEntry ; rdfs:comment "required | recommended | optional" .
+tr:confidence a owl:DatatypeProperty ; rdfs:range xsd:decimal .
+tr:writtenBy a owl:DatatypeProperty ; rdfs:comment "The stage (L1 to L6) that wrote the record." .
+tr:quantityOwned a owl:DatatypeProperty ; rdfs:domain tr:Item ; rdfs:range xsd:integer .
+tr:topic a owl:DatatypeProperty ; rdfs:domain tr:ResearchFinding .
+tr:asOf a owl:DatatypeProperty ; rdfs:domain tr:ResearchFinding ; rdfs:range xsd:date .
+tr:researchRegime a owl:DatatypeProperty ; rdfs:domain tr:ResearchFinding ; rdfs:comment "climatology | forecast" .
+tr:text a owl:DatatypeProperty .
+tr:recordKey a owl:DatatypeProperty ; rdfs:comment "The trip-state key the fact was read from." .
+tr:slotCategory a owl:DatatypeProperty ; rdfs:domain tr:CapabilitySlot .
+tr:typicallyRentable a owl:DatatypeProperty ; rdfs:domain tr:CapabilitySlot .
+tr:resortId a owl:DatatypeProperty ; rdfs:domain tr:Resort .
+tr:originalName a owl:DatatypeProperty ; rdfs:domain tr:Resort ; rdfs:comment "As published, '?' and all." .
+tr:highestPointM a owl:DatatypeProperty ; rdfs:domain tr:Resort .
+tr:lowestPointM a owl:DatatypeProperty ; rdfs:domain tr:Resort .
+tr:locationSuspect a owl:DatatypeProperty ; rdfs:domain tr:Resort ; rdfs:range xsd:boolean .
+tr:resortMatchType a owl:DatatypeProperty ; rdfs:domain tr:Leg .
+tr:resortMatchBasis a owl:DatatypeProperty ; rdfs:domain tr:Leg .
+tr:gridCellId a owl:DatatypeProperty ; rdfs:domain tr:GridCell .
+tr:month a owl:DatatypeProperty ; rdfs:domain tr:Observation ; rdfs:range xsd:integer .
+tr:snowCoverPct a owl:DatatypeProperty ; rdfs:domain tr:SnowCoverObservation .
+tr:coverBasis a owl:DatatypeProperty ; rdfs:domain tr:SnowCoverObservation ; rdfs:comment "reported | absent_treated_as_zero" .
+tr:reportedDays a owl:DatatypeProperty ; rdfs:domain tr:SnowfallObservation .
+tr:meanNewSnowCm a owl:DatatypeProperty ; rdfs:domain tr:SnowfallObservation .
+tr:baseDepthMedianCm a owl:DatatypeProperty ; rdfs:domain tr:SnowfallObservation .
+tr:license a owl:DatatypeProperty ; rdfs:domain tr:Source .
+tr:localOnly a owl:DatatypeProperty ; rdfs:domain tr:Source ; rdfs:range xsd:boolean .
+tr:url a owl:DatatypeProperty ; rdfs:domain tr:Source .
+tr:rule a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue .
+tr:action a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue ; rdfs:comment "row_excluded | value_nulled | flagged" .
+tr:rawValue a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue .
+tr:quantity a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
+tr:verdict a owl:DatatypeProperty ; rdfs:domain tr:Comparison ; rdfs:comment "agree | disagree | no_research | no_dataset_value" .
+tr:datasetValue a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
+tr:datasetField a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
+tr:researchValue a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
+
+# ---- BEGIN GENERATED VOCABULARY (npm run ontology:vocab; do not edit by hand) ----
+
+# activity_type: ACTIVITY_TYPES in src/types.ts, spec section 9.
+act:study
+  a tr:ActivityType ;
+  rdfs:label "study" ;
+  tr:code "study" .
+
+act:professional
+  a tr:ActivityType ;
+  rdfs:label "professional" ;
+  tr:code "professional" .
+
+act:professional_remote
+  a tr:ActivityType ;
+  rdfs:label "professional_remote" ;
+  tr:code "professional_remote" .
+
+act:language_exchange
+  a tr:ActivityType ;
+  rdfs:label "language_exchange" ;
+  tr:code "language_exchange" .
+
+act:social_evening
+  a tr:ActivityType ;
+  rdfs:label "social_evening" ;
+  tr:code "social_evening" .
+
+act:city
+  a tr:ActivityType ;
+  rdfs:label "city" ;
+  tr:code "city" .
+
+act:beach
+  a tr:ActivityType ;
+  rdfs:label "beach" ;
+  tr:code "beach" .
+
+act:day_hike
+  a tr:ActivityType ;
+  rdfs:label "day_hike" ;
+  tr:code "day_hike" .
+
+act:multiday_hike
+  a tr:ActivityType ;
+  rdfs:label "multiday_hike" ;
+  tr:code "multiday_hike" .
+
+act:altitude_ascent
+  a tr:ActivityType ;
+  rdfs:label "altitude_ascent" ;
+  tr:code "altitude_ascent" .
+
+act:ski_resort_day
+  a tr:ActivityType ;
+  rdfs:label "ski_resort_day" ;
+  tr:code "ski_resort_day" .
+
+act:ski_resort_day_beginner
+  a tr:ActivityType ;
+  rdfs:label "ski_resort_day_beginner" ;
+  tr:code "ski_resort_day_beginner" .
+
+act:day_tour
+  a tr:ActivityType ;
+  rdfs:label "day_tour" ;
+  tr:code "day_tour" .
+
+act:transit
+  a tr:ActivityType ;
+  rdfs:label "transit" ;
+  tr:code "transit" .
+
+# climate_band: CLIMATE_BANDS in src/types.ts, with the evidence each was learned from.
+climate:temperate
+  a tr:ClimateBand ;
+  rdfs:label "temperate" ;
+  tr:code "temperate" ;
+  rdfs:comment "Sao Paulo, Buenos Aires, Uruguay. Two trips, supports a rule." .
+
+climate:cool_wet
+  a tr:ClimateBand ;
+  rdfs:label "cool_wet" ;
+  tr:code "cool_wet" ;
+  rdfs:comment "UK, Netherlands, Denmark, Annecy. Two trips, supports a rule. Cold and damp near freezing, low cloud, wet ground rather than snow." .
+
+climate:continental
+  a tr:ClimateBand ;
+  rdfs:label "continental" ;
+  tr:code "continental" ;
+  rdfs:comment "Czech, Austria, Munich. Two trips, supports a rule." .
+
+climate:hot_dry
+  a tr:ClimateBand ;
+  rdfs:label "hot_dry" ;
+  tr:code "hot_dry" ;
+  rdfs:comment "Madrid, Sevilla. One trip, weak." .
+
+climate:hot_humid
+  a tr:ClimateBand ;
+  rdfs:label "hot_humid" ;
+  tr:code "hot_humid" ;
+  rdfs:comment "Rio. One trip, weak." .
+
+climate:temperate_highland
+  a tr:ClimateBand ;
+  rdfs:label "temperate_highland" ;
+  tr:code "temperate_highland" ;
+  rdfs:comment "Minas Gerais. One trip, weak." .
+
+climate:dry_continental
+  a tr:ClimateBand ;
+  rdfs:label "dry_continental" ;
+  tr:code "dry_continental" ;
+  rdfs:comment "Mendoza. One trip, weak." .
+
+climate:mediterranean
+  a tr:ClimateBand ;
+  rdfs:label "mediterranean" ;
+  tr:code "mediterranean" ;
+  rdfs:comment "Barcelona. One trip, weak." .
+
+climate:cold_wet_windy
+  a tr:ClimateBand ;
+  rdfs:label "cold_wet_windy" ;
+  tr:code "cold_wet_windy" ;
+  rdfs:comment "Torres del Paine. One trip, weak. Sea level and maritime -- not a synonym for a cold damp town." .
+
+climate:cold_altitude
+  a tr:ClimateBand ;
+  rdfs:label "cold_altitude" ;
+  tr:code "cold_altitude" ;
+  rdfs:comment "Acatenango. One trip, weak. Dry, tropical latitude." .
+
+climate:alpine_winter_low
+  a tr:ClimateBand ;
+  rdfs:label "alpine_winter_low" ;
+  tr:code "alpine_winter_low" ;
+  rdfs:comment "Chamonix. No evidence yet. Sheltered valley around 1000m." .
+
+climate:alpine_winter_high
+  a tr:ClimateBand ;
+  rdfs:label "alpine_winter_high" ;
+  tr:code "alpine_winter_high" ;
+  rdfs:comment "Val Thorens, Tignes. No evidence yet. Above the treeline, roughly 2000m and up, no natural shelter." .
+
+# Capability slots: EQUIPMENT_SLOTS and SLOT_DEFS in src/types.ts.
+slot:baselayer_top
+  a tr:CapabilitySlot ;
+  rdfs:label "baselayer top" ;
+  tr:code "baselayer_top" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "no" .
+
+slot:everyday_top
+  a tr:CapabilitySlot ;
+  rdfs:label "everyday top" ;
+  tr:code "everyday_top" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "no" .
+
+slot:insulating_midlayer
+  a tr:CapabilitySlot ;
+  rdfs:label "insulating midlayer, packable" ;
+  tr:code "insulating_midlayer" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "hard" .
+
+slot:waterproof_shell
+  a tr:CapabilitySlot ;
+  rdfs:label "waterproof shell, hood, taped seams" ;
+  tr:code "waterproof_shell" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "easy" .
+
+slot:presentable_top_video_call
+  a tr:CapabilitySlot ;
+  rdfs:label "presentable upper body for video calls" ;
+  tr:code "presentable_top_video_call" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "no" .
+
+slot:presentable_outfit_full
+  a tr:CapabilitySlot ;
+  rdfs:label "presentable full outfit" ;
+  tr:code "presentable_outfit_full" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "hard" .
+
+slot:presentable_evening_layer
+  a tr:CapabilitySlot ;
+  rdfs:label "presentable evening layer" ;
+  tr:code "presentable_evening_layer" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "no" .
+
+slot:smart_casual_layer
+  a tr:CapabilitySlot ;
+  rdfs:label "smart-casual layer" ;
+  tr:code "smart_casual_layer" ;
+  tr:slotCategory "tops" ;
+  tr:typicallyRentable "no" .
+
+slot:baselayer_bottom
+  a tr:CapabilitySlot ;
+  rdfs:label "baselayer bottoms" ;
+  tr:code "baselayer_bottom" ;
+  tr:slotCategory "bottoms" ;
+  tr:typicallyRentable "no" .
+
+slot:everyday_trousers
+  a tr:CapabilitySlot ;
+  rdfs:label "everyday trousers" ;
+  tr:code "everyday_trousers" ;
+  tr:slotCategory "bottoms" ;
+  tr:typicallyRentable "no" .
+
+slot:waterproof_trousers
+  a tr:CapabilitySlot ;
+  rdfs:label "waterproof trousers" ;
+  tr:code "waterproof_trousers" ;
+  tr:slotCategory "bottoms" ;
+  tr:typicallyRentable "easy" .
+
+slot:warm_hat
+  a tr:CapabilitySlot ;
+  rdfs:label "warm hat" ;
+  tr:code "warm_hat" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "no" .
+
+slot:neck_protection
+  a tr:CapabilitySlot ;
+  rdfs:label "neck and face protection" ;
+  tr:code "neck_protection" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "no" .
+
+slot:glove_liners
+  a tr:CapabilitySlot ;
+  rdfs:label "glove liners" ;
+  tr:code "glove_liners" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "no" .
+
+slot:insulated_waterproof_gloves
+  a tr:CapabilitySlot ;
+  rdfs:label "insulated waterproof gloves" ;
+  tr:code "insulated_waterproof_gloves" ;
+  tr:slotCategory "outerwear" ;
+  tr:typicallyRentable "hard" .
+
+slot:warm_socks
+  a tr:CapabilitySlot ;
+  rdfs:label "warm socks" ;
+  tr:code "warm_socks" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "no" .
+
+slot:everyday_socks
+  a tr:CapabilitySlot ;
+  rdfs:label "everyday socks" ;
+  tr:code "everyday_socks" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "no" .
+
+slot:underwear
+  a tr:CapabilitySlot ;
+  rdfs:label "underwear" ;
+  tr:code "underwear" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "no" .
+
+slot:walking_shoes_cold_wet
+  a tr:CapabilitySlot ;
+  rdfs:label "footwear for cold wet pavement" ;
+  tr:code "walking_shoes_cold_wet" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "no" .
+
+slot:trail_footwear
+  a tr:CapabilitySlot ;
+  rdfs:label "trail footwear" ;
+  tr:code "trail_footwear" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "hard" .
+
+slot:warm_weather_footwear
+  a tr:CapabilitySlot ;
+  rdfs:label "warm-weather footwear" ;
+  tr:code "warm_weather_footwear" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "no" .
+
+slot:mountaineering_boots
+  a tr:CapabilitySlot ;
+  rdfs:label "crampon-compatible mountaineering boots" ;
+  tr:code "mountaineering_boots" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "easy" .
+
+slot:snow_eye_protection
+  a tr:CapabilitySlot ;
+  rdfs:label "eye protection rated for snow glare" ;
+  tr:code "snow_eye_protection" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "hard" .
+
+slot:sunglasses
+  a tr:CapabilitySlot ;
+  rdfs:label "sunglasses" ;
+  tr:code "sunglasses" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "no" .
+
+slot:high_spf_skin_protection
+  a tr:CapabilitySlot ;
+  rdfs:label "high-SPF skin protection" ;
+  tr:code "high_spf_skin_protection" ;
+  tr:slotCategory "toiletries" ;
+  tr:typicallyRentable "no" .
+
+slot:skis
+  a tr:CapabilitySlot ;
+  rdfs:label "skis" ;
+  tr:code "skis" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:ski_boots
+  a tr:CapabilitySlot ;
+  rdfs:label "ski boots" ;
+  tr:code "ski_boots" ;
+  tr:slotCategory "footwear" ;
+  tr:typicallyRentable "easy" .
+
+slot:ski_poles
+  a tr:CapabilitySlot ;
+  rdfs:label "ski poles" ;
+  tr:code "ski_poles" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:lift_pass
+  a tr:CapabilitySlot ;
+  rdfs:label "lift pass" ;
+  tr:code "lift_pass" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:ski_helmet
+  a tr:CapabilitySlot ;
+  rdfs:label "ski helmet" ;
+  tr:code "ski_helmet" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:crampons
+  a tr:CapabilitySlot ;
+  rdfs:label "crampons" ;
+  tr:code "crampons" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:ice_axe
+  a tr:CapabilitySlot ;
+  rdfs:label "ice axe" ;
+  tr:code "ice_axe" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:climbing_harness
+  a tr:CapabilitySlot ;
+  rdfs:label "climbing harness" ;
+  tr:code "climbing_harness" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:rope
+  a tr:CapabilitySlot ;
+  rdfs:label "glacier rope" ;
+  tr:code "rope" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:crevasse_rescue_kit
+  a tr:CapabilitySlot ;
+  rdfs:label "crevasse rescue kit" ;
+  tr:code "crevasse_rescue_kit" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:climbing_helmet
+  a tr:CapabilitySlot ;
+  rdfs:label "climbing helmet" ;
+  tr:code "climbing_helmet" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:shelter
+  a tr:CapabilitySlot ;
+  rdfs:label "shelter" ;
+  tr:code "shelter" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:sleeping_bag
+  a tr:CapabilitySlot ;
+  rdfs:label "sleeping bag rated to the overnight low" ;
+  tr:code "sleeping_bag" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:sleeping_mat
+  a tr:CapabilitySlot ;
+  rdfs:label "sleeping mat" ;
+  tr:code "sleeping_mat" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:cooking_system
+  a tr:CapabilitySlot ;
+  rdfs:label "cooking system" ;
+  tr:code "cooking_system" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "easy" .
+
+slot:water_treatment
+  a tr:CapabilitySlot ;
+  rdfs:label "water treatment" ;
+  tr:code "water_treatment" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "no" .
+
+slot:laptop
+  a tr:CapabilitySlot ;
+  rdfs:label "laptop and charger" ;
+  tr:code "laptop" ;
+  tr:slotCategory "electronics" ;
+  tr:typicallyRentable "hard" .
+
+slot:laptop_carry
+  a tr:CapabilitySlot ;
+  rdfs:label "carry for laptop and notebook" ;
+  tr:code "laptop_carry" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "no" .
+
+slot:power_adapter
+  a tr:CapabilitySlot ;
+  rdfs:label "power adapter for local outlets" ;
+  tr:code "power_adapter" ;
+  tr:slotCategory "electronics" ;
+  tr:typicallyRentable "no" .
+
+slot:power_bank
+  a tr:CapabilitySlot ;
+  rdfs:label "power bank" ;
+  tr:code "power_bank" ;
+  tr:slotCategory "electronics" ;
+  tr:typicallyRentable "no" .
+
+slot:device_charging
+  a tr:CapabilitySlot ;
+  rdfs:label "charging for phone and devices" ;
+  tr:code "device_charging" ;
+  tr:slotCategory "electronics" ;
+  tr:typicallyRentable "no" .
+
+slot:call_grade_connectivity
+  a tr:CapabilitySlot ;
+  rdfs:label "connectivity that holds a video call" ;
+  tr:code "call_grade_connectivity" ;
+  tr:slotCategory "logistics" ;
+  tr:typicallyRentable "no" .
+
+slot:desk_workspace
+  a tr:CapabilitySlot ;
+  rdfs:label "desk at the accommodation" ;
+  tr:code "desk_workspace" ;
+  tr:slotCategory "logistics" ;
+  tr:typicallyRentable "no" .
+
+slot:headphones
+  a tr:CapabilitySlot ;
+  rdfs:label "headphones" ;
+  tr:code "headphones" ;
+  tr:slotCategory "electronics" ;
+  tr:typicallyRentable "no" .
+
+slot:travel_documents
+  a tr:CapabilitySlot ;
+  rdfs:label "documents reachable without opening the main bag" ;
+  tr:code "travel_documents" ;
+  tr:slotCategory "documents" ;
+  tr:typicallyRentable "no" .
+
+slot:prescription_medication
+  a tr:CapabilitySlot ;
+  rdfs:label "prescription medication" ;
+  tr:code "prescription_medication" ;
+  tr:slotCategory "toiletries" ;
+  tr:typicallyRentable "no" .
+
+slot:first_aid_kit
+  a tr:CapabilitySlot ;
+  rdfs:label "first aid kit" ;
+  tr:code "first_aid_kit" ;
+  tr:slotCategory "toiletries" ;
+  tr:typicallyRentable "no" .
+
+slot:toiletries
+  a tr:CapabilitySlot ;
+  rdfs:label "wash kit" ;
+  tr:code "toiletries" ;
+  tr:slotCategory "toiletries" ;
+  tr:typicallyRentable "no" .
+
+slot:main_bag
+  a tr:CapabilitySlot ;
+  rdfs:label "main bag" ;
+  tr:code "main_bag" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "hard" .
+
+slot:daypack
+  a tr:CapabilitySlot ;
+  rdfs:label "daypack" ;
+  tr:code "daypack" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "hard" .
+
+slot:packing_organisation
+  a tr:CapabilitySlot ;
+  rdfs:label "packing organisation" ;
+  tr:code "packing_organisation" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "no" .
+
+slot:swimwear
+  a tr:CapabilitySlot ;
+  rdfs:label "swimwear" ;
+  tr:code "swimwear" ;
+  tr:slotCategory "bottoms" ;
+  tr:typicallyRentable "no" .
+
+slot:quick_dry_towel
+  a tr:CapabilitySlot ;
+  rdfs:label "quick-dry towel" ;
+  tr:code "quick_dry_towel" ;
+  tr:slotCategory "gear" ;
+  tr:typicallyRentable "no" .
+
+slot:meals
+  a tr:CapabilitySlot ;
+  rdfs:label "meals" ;
+  tr:code "meals" ;
+  tr:slotCategory "provisions" ;
+  tr:typicallyRentable "no" .
+
+# ---- END GENERATED VOCABULARY ----

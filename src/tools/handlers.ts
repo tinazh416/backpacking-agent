@@ -262,7 +262,12 @@ export function writeItinerary(store: TripStore, tripId: string, payload: unknow
 // L2 — write_research
 // ---------------------------------------------------------------------------
 
-export function writeResearch(store: TripStore, tripId: string, payload: unknown): ToolResult {
+/**
+ * `writtenBy` defaults to L2, the stage this was written for. The one other
+ * caller is `npm run data:snow`, which appends warehouse-derived findings
+ * through the same checks and must not record them as L2's.
+ */
+export function writeResearch(store: TripStore, tripId: string, payload: unknown, writtenBy = 'L2'): ToolResult {
   const { data, error } = parseOr(researchBatchSchema, payload, 'write_research');
   if (error) return fail(error);
   const batch = data as { leg_id: string; topic: string; as_of: string; findings: ResearchFinding[] };
@@ -330,7 +335,7 @@ export function writeResearch(store: TripStore, tripId: string, payload: unknown
     );
   }
 
-  store.put(key, batch, 'L2');
+  store.put(key, batch, writtenBy);
   return {
     ok: true,
     summary: `research: leg ${batch.leg_id}, topic ${batch.topic}, ${batch.findings.length} findings as of ${batch.as_of}`,
@@ -579,6 +584,8 @@ export function recordOpenStatement(
   store: TripStore,
   tripId: string,
   payload: unknown,
+  /** L5 by default. `npm run data:snow` passes its own name, so lineage stays true. */
+  writtenBy = 'L5',
 ): ToolResult {
   const { data, error } = parseOr(openStatementSchema, payload, 'record_open_statement');
   if (error) return fail(error);
@@ -595,7 +602,7 @@ export function recordOpenStatement(
     status: 'open',
     asked_at: new Date().toISOString(),
   };
-  store.put(key, { ...record, why_unclassified: s.why_unclassified }, 'L5');
+  store.put(key, { ...record, why_unclassified: s.why_unclassified }, writtenBy);
 
   return {
     ok: true,

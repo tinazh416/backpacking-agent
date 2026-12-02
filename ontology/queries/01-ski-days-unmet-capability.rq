@@ -1,0 +1,29 @@
+# Which ski days need a capability nothing I own satisfies?
+#
+# A ski day is a Day with a lift-served activity type. A need is a
+# ProfileEntry from L3, already net of what the leg provides. "Nothing I own
+# satisfies" means no Item with quantityOwned > 0 lists the slot in satisfies.
+#
+# Expected answer for the French trip (checked by tests/ontology.test.ts):
+#
+# EXPECT trip-learn-french-and-ski
+# | slot | ski_days | first | last |
+# | insulated_waterproof_gloves | 17 | 2026-11-29 | 2027-01-01 |
+# | snow_eye_protection | 17 | 2026-11-29 | 2027-01-01 |
+# | swimwear | 2 | 2026-12-06 | 2026-12-08 |
+# | warm_socks | 17 | 2026-11-29 | 2027-01-01 |
+PREFIX tr: <urn:backpacking-agent:travel#>
+PREFIX act: <urn:backpacking-agent:activity_type#>
+PREFIX slot: <urn:backpacking-agent:slot#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?slot (COUNT(DISTINCT ?day) AS ?ski_days) (MIN(?date) AS ?first) (MAX(?date) AS ?last)
+WHERE {
+  ?day a tr:Day ; tr:date ?date ; tr:activityType ?act .
+  FILTER (?act IN (act:ski_resort_day, act:ski_resort_day_beginner))
+  ?need tr:forDay ?day ; tr:capability ?s .
+  FILTER NOT EXISTS { ?item tr:satisfies ?s ; tr:quantityOwned ?q . FILTER (?q > 0) }
+  ?s tr:code ?slot .
+}
+GROUP BY ?slot
+ORDER BY ?slot

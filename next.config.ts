@@ -3,7 +3,9 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   // The Agent SDK spawns a Claude Code subprocess from files inside its own
   // package. Bundled into a route, it cannot find them.
-  serverExternalPackages: ['@anthropic-ai/claude-agent-sdk'],
+  // DuckDB is a native addon: it loads a platform binary at runtime and cannot
+  // be bundled either. The coverage and conditions pages read the warehouse.
+  serverExternalPackages: ['@anthropic-ai/claude-agent-sdk', '@duckdb/node-api'],
 
   // `next dev` otherwise writes an AGENTS.md into the repo root. CLAUDE.md is
   // the rules file here.

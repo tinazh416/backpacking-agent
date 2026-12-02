@@ -12,7 +12,19 @@
     "web": "next dev --webpack --hostname 127.0.0.1",
     "web:build": "next build --webpack",
     "web:start": "next start --hostname 0.0.0.0",
-    "codes": "tsx scripts/codes.ts"
+    "codes": "tsx scripts/codes.ts",
+    "data:load": "tsx scripts/data-load.ts",
+    "data:transform": "tsx scripts/data-transform.ts",
+    "data:reconcile": "tsx scripts/data-reconcile.ts",
+    "mcp": "tsx src/mcp/server.ts",
+    "ontology:vocab": "tsx scripts/ontology.ts vocab",
+    "ontology:export": "tsx scripts/ontology.ts export",
+    "ontology:query": "tsx scripts/ontology.ts query",
+    "data:snow": "tsx scripts/data-snow.ts",
+    "snow:replan": "tsx --env-file-if-exists=.env scripts/snow-replan.ts",
+    "render:3d": "sh scripts/render-3d.sh",
+    "export:3d": "tsx scripts/export-3d.ts",
+    "terrain:fetch": "tsx scripts/terrain-fetch.ts"
   },
   "repository": {
     "type": "git",
@@ -28,13 +40,21 @@
   "homepage": "https://github.com/tinazh416/backpacking-agent#readme",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.265",
-    "next": "^16.4.0",
+    "@duckdb/node-api": "^2.0.1-r.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "next": "^16.4.6",
+    "oxigraph": "^0.5.13",
+    "pngjs": "^7.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "three": "^0.187.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",
+    "@types/pngjs": "^6.0.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "tsx": "^4.23.13",

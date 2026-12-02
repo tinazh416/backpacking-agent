@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import type { TripView } from '../../../src/web/jobs.js';
 import type { PendingQuestion, RunStage } from '../../../src/types.js';
 import { STATUS_LABEL, acceptsAnswer, statusMessage } from '../../status.js';
@@ -54,7 +54,12 @@ function researchSummary(topics: string[]): string {
   return [...byBranch].map(([branch, n]) => `${branch} ${n}`).join(', ');
 }
 
-export function TripRun({ tripId }: { tripId: string }) {
+/**
+ * `panel` is the server-rendered "Ready to go?" answer. It reads trip state at
+ * page load and is passed in rather than fetched here, so it is the same
+ * object the export and get_readiness return.
+ */
+export function TripRun({ tripId, panel }: { tripId: string; panel?: ReactNode }) {
   const [trip, setTrip] = useState<TripView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -118,6 +123,12 @@ export function TripRun({ tripId }: { tripId: string }) {
         <span className={`status status-${trip.status}`}>{STATUS_LABEL[trip.status]}</span>
         {trip.name && <span className="hint"> {trip.trip_id}</span>}
       </p>
+      <p className="crumbs">
+        <a href={`/trips/${tripId}/coverage`}>Coverage by day</a>
+        {' · '}
+        <a href={`/trips/${tripId}/conditions`}>Snow conditions</a>
+      </p>
+      {panel}
       {problem && <p className="error">{problem}</p>}
 
       {/* One message per state, from one table. See app/status.ts for why

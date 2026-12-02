@@ -1,0 +1,34 @@
+# Which conditions facts for a leg come from a source with an unknown license?
+#
+# Conditions facts for a leg are the resort's own attributes, its grid cell's
+# snow cover, and its daily snowfall summaries. The answer is what must stay
+# local if a leg's conditions are shared.
+#
+# No rows: the French resorts have no file in the unknown-license daily
+# snowfall source, and snow cover and resort attributes are CC BY 4.0. A trip
+# to Telluride, Jackson Hole, Snowbird or Whistler would list its daily
+# snowfall months here.
+# Expected answer for the French trip (checked by tests/ontology.test.ts):
+#
+# EXPECT trip-learn-french-and-ski
+# | leg | fact_type | month | source |
+PREFIX tr: <urn:backpacking-agent:travel#>
+PREFIX act: <urn:backpacking-agent:activity_type#>
+PREFIX slot: <urn:backpacking-agent:slot#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?leg ?fact_type ?month ?source
+WHERE {
+  ?l tr:legId ?leg ; tr:atResort ?r .
+  {
+    ?r tr:inGridCell ?cell . ?obs tr:ofGridCell ?cell ; tr:month ?month ; tr:fromSource ?s .
+    BIND ("snow cover" AS ?fact_type)
+  } UNION {
+    ?obs tr:ofResort ?r ; tr:month ?month ; tr:fromSource ?s .
+    BIND ("daily snowfall" AS ?fact_type)
+  } UNION {
+    ?r tr:fromSource ?s . BIND ("resort attributes" AS ?fact_type)
+  }
+  ?s tr:license "Unknown" ; rdfs:label ?source .
+}
+ORDER BY ?leg ?fact_type ?month

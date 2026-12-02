@@ -1,0 +1,25 @@
+# Which resort did each ski leg resolve to, on what basis, and which legs are
+# unresolved and between which candidates?
+#
+# Expected answer for the French trip (checked by tests/ontology.test.ts):
+#
+# EXPECT trip-learn-french-and-ski
+# | leg | resort | match_type | candidates |
+# | L2-val-thorens-ucpa | Val Thorens (Les 3 Vallees) | normalized_full_name | 0 |
+# | L3-tignes-ucpa | Tignes - Val d'Isere | normalized_part | 0 |
+# | L6-chamonix-ucpa |  |  | 3 |
+PREFIX tr: <urn:backpacking-agent:travel#>
+PREFIX act: <urn:backpacking-agent:activity_type#>
+PREFIX slot: <urn:backpacking-agent:slot#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?leg ?resort ?match_type (COUNT(DISTINCT ?cand) AS ?candidates)
+WHERE {
+  ?l a tr:Leg ; tr:legId ?leg ; tr:hasDay ?day .
+  ?day tr:activityType ?act .
+  FILTER (?act IN (act:ski_resort_day, act:ski_resort_day_beginner))
+  OPTIONAL { ?l tr:atResort ?r . ?r rdfs:label ?resort . ?l tr:resortMatchType ?match_type . }
+  OPTIONAL { ?l tr:resortCandidate ?cand . }
+}
+GROUP BY ?leg ?resort ?match_type
+ORDER BY ?leg

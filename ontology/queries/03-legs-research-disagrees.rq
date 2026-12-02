@@ -1,0 +1,25 @@
+# Which legs have research that disagrees with the dataset?
+#
+# Comparisons are built by src/data/reconcile/conditions.ts: a number pulled
+# from a research finding, set beside the dataset field it describes. Both
+# values are listed; neither is declared right.
+#
+# Expected answer for the French trip (checked by tests/ontology.test.ts):
+#
+# EXPECT trip-learn-french-and-ski
+# | leg | quantity | dataset_value | research_values | dataset_field |
+# | L2-val-thorens-ucpa | base elevation (m) | 1110 | 2300 | dim_resort.lowest_point_m |
+# | L3-tignes-ucpa | base elevation (m) | 1550 | 2100 | dim_resort.lowest_point_m |
+PREFIX tr: <urn:backpacking-agent:travel#>
+PREFIX act: <urn:backpacking-agent:activity_type#>
+PREFIX slot: <urn:backpacking-agent:slot#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?leg ?quantity ?dataset_value (GROUP_CONCAT(DISTINCT STR(?rv); SEPARATOR=", ") AS ?research_values) ?dataset_field
+WHERE {
+  ?c a tr:Comparison ; tr:forLeg ?l ; tr:verdict "disagree" ; tr:quantity ?quantity ;
+     tr:datasetValue ?dataset_value ; tr:datasetField ?dataset_field ; tr:researchValue ?rv .
+  ?l tr:legId ?leg .
+}
+GROUP BY ?leg ?quantity ?dataset_value ?dataset_field
+ORDER BY ?leg ?quantity

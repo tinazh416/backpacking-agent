@@ -1,0 +1,35 @@
+# Which research has been superseded by a newer as_of on the same leg and
+# topic, and is still kept?
+#
+# Research is append-only (CLAUDE.md, "State"). A refresh adds a record under
+# a later as_of and never replaces the earlier one, so older findings stay
+# queryable. This lists them.
+#
+# Expected answer for the French trip (checked by tests/ontology.test.ts).
+# L2 and L3 gained conditions:snow from npm run data:snow on 2026-12-02,
+# which supersedes their September conditions:snow records without removing them.
+#
+# EXPECT trip-learn-french-and-ski
+# | leg | topics | older_findings_kept |
+# | L1-chamonix-french-work | 5 | 18 |
+# | L2-val-thorens-ucpa | 6 | 31 |
+# | L3-tignes-ucpa | 6 | 26 |
+# | L4-annecy-course-work | 6 | 18 |
+# | L5-annecy-christmas-work | 7 | 23 |
+# | L6-chamonix-ucpa | 4 | 17 |
+PREFIX tr: <urn:backpacking-agent:travel#>
+PREFIX act: <urn:backpacking-agent:activity_type#>
+PREFIX slot: <urn:backpacking-agent:slot#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?leg (COUNT(DISTINCT ?topic) AS ?topics) (COUNT(?f) AS ?older_findings_kept)
+WHERE {
+  ?f a tr:ResearchFinding ; tr:aboutLeg ?l ; tr:topic ?topic ; tr:asOf ?asOf .
+  ?l tr:legId ?leg .
+  FILTER EXISTS {
+    ?g a tr:ResearchFinding ; tr:aboutLeg ?l ; tr:topic ?topic ; tr:asOf ?newer .
+    FILTER (?newer > ?asOf)
+  }
+}
+GROUP BY ?leg
+ORDER BY ?leg

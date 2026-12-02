@@ -31,7 +31,7 @@ next-env.d.ts
 dist/
 build/
 *.tsbuildinfo
-coverage/
+/coverage/
 .vitest/
 
 # Logs
@@ -49,3 +49,11 @@ npm-debug.log*
 # fixture and neither ships.
 control/
 visitor-trips/
+
+# Kaggle data. One source (Ski Resorts - Daily Snowfall) has an unknown
+# license, so raw files and anything derived from them stay local. Provenance
+# is committed in data/SOURCES.md; the bytes are not.
+data/raw/
+data/warehouse/
+loop-logs/
+demo/
