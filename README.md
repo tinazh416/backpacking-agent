@@ -3,6 +3,10 @@
 *Working title. The package, the repository and every identifier still say
 `backpacking-agent`, deliberately — renaming happens once, later.*
 
+[![Demo: planning a ski and language-school trip in the French Alps (click to play the 1-minute video)](docs/media/demo-preview.png)](docs/media/demo.mp4)
+
+*▶ Click the image to watch the 1-minute demo.*
+
 **It plans and monitors the logistics of a trip you have already decided on.**
 It does not book anything, recommend places, or help you choose where to go.
 The destination, the dates and the purpose are inputs.
