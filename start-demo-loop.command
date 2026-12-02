@@ -2,7 +2,7 @@
 # Double-click (or: bash start-demo-loop.command) to install what the loop needs
 # and run every task in scripts/loop/tasks/, then record the demo.
 cd "$(dirname "$0")" || exit 1
-if pgrep -f "scripts/loop/loop.sh" >/dev/null; then
+if pgrep -fE "scripts/loop/(run-)?loop.sh" >/dev/null; then
   echo "A demo loop is already running. Let it finish first."
   read -r -p "Press Enter to close." _; exit 1
 fi
