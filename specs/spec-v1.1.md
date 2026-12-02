@@ -290,6 +290,54 @@ L6 needs no new tools. It reads state through the existing read tools, invalidat
 
 Estimated build: 30–45 minutes on top of a working L5.
 
+## 8b. The MCP server — read-only access for AI clients
+
+*Added to this document on 2 December 2026, after the server was built on 1 December. It records what exists in `src/mcp/`. It was not part of the original v1.1 design, and the warehouse and ontology it reads from are not yet specified here either (see the README).*
+
+The pipeline (§7–§8a) writes trip state. The warehouse holds reference data about resorts and snow. The MCP server is a second way in to both, alongside the browser front end (§19): an AI client such as Claude Desktop or Claude Code asks a question, and the server answers from what is already stored. It runs no pipeline stage and makes no model call.
+
+**This is not the stage servers.** §7 mentions MCP tools scoped to an L2 `query()`. Those are internal, built per stage, and can write findings into the store. This server is external, serves a client the system does not control, and cannot write anything.
+
+### Rules
+
+- **Read-only, enforced three ways.** Trips open through `TripStore` with its read-only flag set. The warehouse opens with DuckDB read-only, once per call, and closes afterwards, so `npm run data:transform` can still run while a client has the server up. Every tool is annotated `readOnlyHint`.
+- **No spend.** No tool calls a model or the network. An answer costs nothing beyond the client's own tokens.
+- **One function per answer.** `get_readiness` calls the same function as the trip page and the checklist export, and `get_coverage` calls the same function as the coverage page, so a page and a tool cannot disagree.
+- **An error is an answer.** A failed call says what was missing and what to do next ("Call list_trips to see the trip ids"), never a stack trace. Input shapes are lenient and the handler validates, so the client reads a sentence, not a schema dump.
+- **A trip id is not a path.** It names a file under the state directory, so only letters, digits, `-` and `_` are accepted.
+- **Paths resolve from the repository root.** A client starts the server from an arbitrary working directory. `MCP_STATE_DIR` and `MCP_WAREHOUSE` override the defaults.
+- **Missing data is reported, not filled.** An unmatched resort stays unresolved. A leg with no data for its months gets no snow line. A comparison between two different quantities is `not_comparable`, not `disagree`.
+
+### Shape
+
+Server name `backpacking-agent-data`, built on the official MCP TypeScript SDK, over stdio. Started with `npm run mcp`. It runs on the same machine as the client.
+
+| Tool | Returns |
+|---|---|
+| `get_readiness(tripId)` | The verdict, the buy list grouped by where to get each thing, items owned but short, unresolved resorts and open questions, research that disagrees with the data, data caveats, and which parts are low confidence |
+| `list_trips` | Every trip in state: id, name, dates, legs, which legs are ski legs, whether a plan exists |
+| `get_itinerary(tripId)` | Trip META, legs and days, as L1 wrote them |
+| `get_gaps(tripId)` | L4's gap list: disposition, quantity basis, and any decision that overrides it |
+| `get_coverage(tripId, slot?, dayId?)` | Per capability slot and day: matched, gap or provided on site. With a slot or day: each cell's rationale, confidence and the stage that wrote it |
+| `get_research(tripId, legId?, topic?)` | Findings with confidence and `as_of`, newest first, older records still listed. With no filter, an index |
+| `get_lineage(key)` | For a trip-state key, the stage and timestamp. For a warehouse table, the SQL file that builds it and the tables it reads |
+| `get_conditions(tripId, legId)` | For a ski leg: the matched resort, dataset values, the leg's conditions research, and a verdict per comparison |
+| `get_data_quality(source?)` | Dataset card, license, and quarantine counts by rule |
+| `get_snow_exposure(tripId, legId)` | For a ski leg: the snow line in each month, whether the village is above it, and which days are on snow |
+| `get_ontology` | Classes, relationships, attributes, the closed vocabularies with their values, and the competency questions |
+
+One prompt, `trip-readiness(tripId)`, which a client lists as a ready-made question. It tells the client to call `get_readiness` first, and to call `get_conditions` or `get_data_quality` only where the result flags uncertainty.
+
+### Out, deliberately
+
+- **Hosting.** No HTTP transport and no remote deployment. Trip state holds real dates and places, and a stdio server exposes them only to a client on the same machine. Hosting changes that.
+- **Sign-in and per-user access.** The same boundary as "Accounts" in §12. A hosted server would need identity before anything else, so that each person reaches only their own trips.
+- **Write tools.** Nothing here starts a run or changes a plan. A `plan_trip` tool would spend money on model calls, so it belongs behind the spend cap and single-run guardrails of §19, not in a server whose first rule is that it cannot spend.
+
+### Tests
+
+`tests/mcp-server.test.ts` calls every tool against saved trip state, checks the error messages, checks that `state/` is byte-identical afterwards, and starts the real server over stdio from another working directory. Criteria 17–21 in §13 are the ones it carries.
+
 ## 9. Data model
 
 Persisted as trip state after each layer. Keyed `trip#leg#day`.
@@ -480,7 +528,7 @@ So there is no allocation of shared gear across travellers. Two people on the sa
 
 ## 13. Acceptance criteria
 
-Criteria 1–11 carry over from v1. 12–16 are new and come directly from the France trip.
+Criteria 1–11 carry over from v1. 12–16 are new and come directly from the France trip. 17–21 cover the MCP server (§8b) and were added with it.
 
 1. **Given** a trip and wardrobe, **when** the agent runs, **then** every quantity traces to research or a stated default.
 2. **Given** legs with differing laundry access, **when** quantities are derived, **then** washable counts come from the longest run without laundry **across leg boundaries**, not trip duration.
@@ -498,6 +546,11 @@ Criteria 1–11 carry over from v1. 12–16 are new and come directly from the F
 14. **Given** a `work` block with an offset that places the working hours in local evening, **then** accommodation requirements include a desk and call-grade connectivity, and a `professional_remote` garment requirement is generated and quantity-sized against the number of work days rather than the number of `professional` days.
 15. **Given** a `traveller` skill level below competent for an activity, **then** the derived requirement is warmer or more protective than temperature alone implies, and the rationale is recorded.
 16. **Given** a `buy_en_route` item and legs with materially different local availability, **then** the gap names the leg where it should be bought.
+17. **Given** any sequence of MCP tool calls, **then** `state/` is byte-identical afterwards, and every tool is annotated read-only.
+18. **Given** an MCP tool call with a missing or unknown argument, **then** the error names what was missing and what to call next, with no stack trace.
+19. **Given** the warehouse has not been built, **when** a tool that reads it is called, **then** the error gives the commands that build it.
+20. **Given** the MCP server is started from a working directory other than the repository root, **then** it still finds trip state and answers `list_trips`.
+21. **Given** a ski leg with no data for its months, **when** `get_snow_exposure` is called, **then** it returns no snow line rather than an estimate.
 
 ## 14. Failure behavior
 
