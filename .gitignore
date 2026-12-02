@@ -56,4 +56,4 @@ visitor-trips/
 data/raw/
 data/warehouse/
 loop-logs/
-demo/
+/demo/

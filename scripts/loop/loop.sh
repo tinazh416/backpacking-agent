@@ -39,7 +39,7 @@ ALLOWED=(
 
 mkdir -p "$LOGS"
 grep -qx "loop-logs/" .gitignore || echo "loop-logs/" >> .gitignore
-grep -qx "demo/" .gitignore || echo "demo/" >> .gitignore
+grep -qx "/demo/" .gitignore || echo "/demo/" >> .gitignore
 
 command -v claude >/dev/null || { echo "claude not found on PATH"; exit 1; }
 # Fail fast if Claude Code is not signed in, before touching git.
