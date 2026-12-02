@@ -980,13 +980,24 @@ Workbench) draws:
 - **contours:** the snow line (blue, dashed when estimated), the village
   level from the itinerary (orange), and the lowest and highest lift points
   (dark, dashed);
-- **a pin at `dim_resort`'s coordinates**, labelled as exactly that;
-- **one headline:** what the trip has nothing for on its snow days, taken
-  from the tool's own day records, plus the open question about grip on ice.
+- **a pin at `dim_resort`'s coordinates**;
+- **a strip of tiles in front of each leg:** one tile per capability the
+  leg's ski days need, coloured gap, covered or provided on site, with the
+  counts beneath. A leg with no terrain still gets its strip;
+- **one headline:** what the trip is missing on its ski days. It is
+  `summarizeCoverage` (the coverage page's summary) run over the coverage
+  grid's cells for the ski days only, so the scene and that page cannot
+  disagree. Quantities that are short and the open question about grip on
+  ice are one smaller line under it;
+- **a legend** for the three tile colours, the estimated snow line, and
+  whichever contours and pins were actually drawn.
 
-The view is a perspective camera from the south-east at three-quarter
-angle. The headline and caption text are fixed to the camera so they stay
-readable.
+The legs stand in a row across the view. The camera is a perspective
+three-quarter view from the south-east, placed where the geometry fills the
+frame's width, and the frame's height is cropped to the content. All text is
+fixed to the camera and sized in output pixels (nothing under 40 px in a
+1920 px wide image). The per-level notes that do not read at that size are
+in the conditions page's caption, from the same JSON.
 
 Three things the data forced, all stated in the render and the caption
 rather than worked around:

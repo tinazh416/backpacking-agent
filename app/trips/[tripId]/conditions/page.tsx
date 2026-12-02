@@ -42,10 +42,12 @@ export default async function ConditionsPage({ params }: { params: Promise<{ tri
 }
 
 /**
- * The Blender render, when one exists. Drawn from get_snow_exposure and the
- * terrain tiles on disk; the links are to exactly what it was drawn from. Any
- * leg drawn without terrain is named here, with the reason, so the picture
- * never passes off a schematic as the ground.
+ * The Blender render, when one exists. Drawn from get_snow_exposure, the
+ * coverage of the ski days and the terrain tiles on disk; the links are to
+ * exactly what it was drawn from. The image carries only what reads at a
+ * glance, so the per-level detail is listed here from the same JSON. Any leg
+ * drawn without terrain is named here, with the reason, so the picture never
+ * passes off a schematic as the ground.
  */
 function SnowScene({ tripId }: { tripId: string }) {
   const base = `/api/trips/${tripId}/snow-3d`;
@@ -54,8 +56,15 @@ function SnowScene({ tripId }: { tripId: string }) {
   if (!existsSync(png) || !existsSync(json)) {
     return <p className="hint">No 3D snow scene yet. Run <code>npm run render:3d {tripId}</code>.</p>;
   }
+  type Level = { note: string } | null;
   const scene = JSON.parse(readFileSync(json, 'utf8')) as {
-    terrain: Record<string, { status: 'ok' | 'unavailable'; reason?: string; vertical_exaggeration?: number }>;
+    headline?: { text: string; sub?: string[] };
+    ski_day_coverage?: Record<string, { label: string; ski_days: number; counts: { gap: number; covered: number; provided_on_site: number } }>;
+    legs?: { leg_id: string; resort: { resort_name: string } | null }[];
+    terrain: Record<string, {
+      status: 'ok' | 'unavailable'; reason?: string; vertical_exaggeration?: number;
+      grid?: { center_m: number }; snow?: { note: string }[]; village?: Level; lowest_lift?: Level; highest_lift?: Level;
+    }>;
     terrain_attribution?: string[];
   };
   const entries = Object.entries(scene.terrain ?? {});
@@ -64,10 +73,16 @@ function SnowScene({ tripId }: { tripId: string }) {
   const exag = real[0]?.[1].vertical_exaggeration;
   return (
     <figure className="snow-scene">
-      <img src={`${base}/scene.png`} alt="Real terrain around each matched ski resort, shaded white above the snow line, with contours at the village level and the lift points, and a headline naming what the trip has nothing for on its snow days." />
+      <img
+        src={`${base}/scene.png`}
+        alt={`${scene.headline?.text ?? 'What the trip is missing on its ski days.'} Each ski leg is drawn as real terrain around its matched resort, seen from a three-quarter angle and shaded white above the snow line, with a strip of tiles in front of it: one tile per need on the leg's ski days, coloured gap, covered or provided on site.`}
+      />
       <figcaption>
-        <strong>What snow means for this trip&apos;s packing</strong>
+        <strong>{scene.headline?.text ?? 'What the trip is missing on its ski days'}</strong>
+        {scene.headline?.sub?.length ? <> {scene.headline.sub.join(' ')}</> : null}
         <br />
+        The headline is the <a href={`/trips/${tripId}/coverage`}>coverage page</a>&apos;s own summary, narrowed to the ski days. Each tile
+        is one need on a leg&apos;s ski days: a gap, covered by something owned, or provided on site.{' '}
         {real.length > 0 ? (
           <>Real terrain, 10 km x 10 km around each resort, true horizontal scale, heights exaggerated x{exag}. </>
         ) : (
@@ -81,6 +96,24 @@ function SnowScene({ tripId }: { tripId: string }) {
             <br />
             Not drawn as terrain: {without.map(([leg, t]) => `${leg} (${t.reason})`).join('; ')}.
           </span>
+        )}
+        {entries.length > 0 && (
+          <ul className="scene-notes">
+            {entries.map(([leg, t]) => {
+              const cov = scene.ski_day_coverage?.[leg];
+              const resort = scene.legs?.find((l) => l.leg_id === leg)?.resort?.resort_name;
+              const notes = [...(t.snow ?? []), t.village, t.lowest_lift, t.highest_lift].flatMap((l) => (l ? [l.note] : []));
+              return (
+                <li key={leg}>
+                  <strong>{cov?.label ?? leg}</strong>
+                  {cov && <>: {cov.ski_days} ski days; {cov.counts.gap} gap, {cov.counts.covered} covered, {cov.counts.provided_on_site} provided on site</>}
+                  {t.status === 'ok'
+                    ? <>. Terrain around {resort ?? 'the matched resort'} (dim_resort coordinates, ground {t.grid?.center_m} m){notes.length > 0 && <>: {notes.join('; ')}</>}.</>
+                    : <>. No terrain drawn: {t.reason}.</>}
+                </li>
+              );
+            })}
+          </ul>
         )}
         {real.length > 0 && scene.terrain_attribution && (
           <span className="attribution"><br />Terrain data: {scene.terrain_attribution.join(' ')}</span>

@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { computeLegSnow, SNOW_CONFIDENCE, type LegSnowInput } from '../src/data/snow/exposure.js';
 import { snowFindings, snowQuestion, SNOW_TOPIC, SNOW_WRITER } from '../src/data/snow/findings.js';
 import { buildScene } from '../src/data/snow/scene.js';
+import { computeCoverage, summarizeCoverage } from '../src/data/coverage.js';
 import { researchBatchSchema } from '../src/schemas.js';
 import { EQUIPMENT_SLOTS, RESEARCH_SOURCES, SLOT_DEFS } from '../src/types.js';
 import { effectsForTopic, FINDING_EFFECTS } from '../src/l6/invalidate.js';
@@ -163,7 +164,20 @@ describe.skipIf(!existsSync(WAREHOUSE_FILE))('against the real warehouse and the
 
   it('builds the 3D scene from get_snow_exposure and nothing else', async () => {
     const scene = await buildScene(ctx, 'trip-learn-french-and-ski');
-    expect(Object.keys(scene).sort()).toEqual(['generated_at', 'headline', 'legs', 'source', 'terrain', 'terrain_attribution', 'trip_id']);
+    expect(Object.keys(scene).sort()).toEqual(['generated_at', 'headline', 'legs', 'ski_day_coverage', 'source', 'terrain', 'terrain_attribution', 'trip_id']);
+    // The headline is the coverage page's summary, narrowed to the ski days: same slots, same order.
+    const cov = computeCoverage(openTrip('trip-learn-french-and-ski', ctx.stateDir));
+    const page = summarizeCoverage(cov).filter((m) => m.kind === 'gap').map((m) => m.slot);
+    const gaps = scene.headline.items.filter((m) => m.kind === 'gap');
+    expect(page).toEqual(expect.arrayContaining(gaps.map((m) => m.slot)));
+    expect(scene.headline.ski_days).toBe(17);
+    expect(gaps.find((m) => m.slot === 'snow_eye_protection')).toMatchObject({ display: 'ski goggles', days: 17 });
+    expect(scene.headline.text).toMatch(/^Missing on all 17 ski days: .*ski goggles/);
+    for (const leg of scene.legs) {
+      const strip = scene.ski_day_coverage[leg.leg_id];
+      expect(strip.ski_days).toBe(leg.days.filter((d) => d.ski_day).length);
+      expect(strip.counts.gap + strip.counts.covered + strip.counts.provided_on_site).toBe(strip.needs.length);
+    }
     for (const t of Object.values(scene.terrain)) expect(['ok', 'unavailable']).toContain(t.status);
     for (const leg of scene.legs) {
       expect(leg).toEqual(await getSnowExposure(ctx, { tripId: 'trip-learn-french-and-ski', legId: leg.leg_id }));

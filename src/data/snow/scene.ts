@@ -6,13 +6,19 @@
  *                    or { status: 'unavailable', reason } -- the scene then
  *                    draws the schematic and says why. Never a fake surface.
  *
- * plus a headline computed from the tool's data: what the trip is missing on
- * the days it is on snow.
+ * plus two things read off the coverage grid's own cells (computeCoverage),
+ * narrowed to the days the tool marks as ski days:
+ *
+ *   headline          what the trip is missing on its ski days, from
+ *                     summarizeCoverage -- the coverage page's summary
+ *   ski_day_coverage  per leg, every capability those days need, as gap,
+ *                     covered or provided on site
  */
 
 import { getSnowExposure } from '../../mcp/tools-data.js';
 import type { McpContext } from '../../mcp/context.js';
-import { SLOT_DEFS, type EquipmentSlot } from '../../types.js';
+import type { EquipmentSlot } from '../../types.js';
+import { computeCoverage, summarizeCoverage, type Coverage, type MissingItem } from '../coverage.js';
 import { openTrip, skiLegs } from '../trips.js';
 import { buildGrid, contour, type TerrainGrid } from '../terrain/tiles.js';
 import { TERRAIN_ATTRIBUTION } from '../terrain/card.js';
@@ -71,27 +77,98 @@ export function terrainFor(exp: Exposure, terrainDir?: string): LegTerrain {
   };
 }
 
-/** What the trip is missing on the days it is on snow, from the tool's own day records. */
-export function headline(legs: Exposure[]): { text: string; slots: string[]; open_questions: string[] } {
-  const slots = [...new Set(legs.flatMap((l) => l.days.filter((d) => d.on_snow === 'yes' || d.on_snow === 'likely').flatMap((d) => d.gap_slots)))].sort();
+/** One tile in a leg's strip: a capability the leg's ski days need, and how it is answered. */
+export interface SkiNeed { slot: EquipmentSlot; display: string; status: 'gap' | 'covered' | 'provided_on_site' }
+
+export interface LegSkiCoverage {
+  /** The coverage page's name for the leg ("UCPA Val Thorens"). */
+  label: string;
+  ski_days: number;
+  /** Gaps first, then covered, then provided on site; vocabulary order within each. */
+  needs: SkiNeed[];
+  counts: Record<SkiNeed['status'], number>;
+}
+
+export interface SceneHeadline {
+  text: string;
+  /** Smaller lines under the headline: quantities short, and the open question. */
+  sub: string[];
+  ski_days: number;
+  /** summarizeCoverage over the ski days' cells: the coverage page's summary, narrowed to those days. */
+  items: MissingItem[];
+  open_questions: string[];
+}
+
+const STATUS_ORDER: SkiNeed['status'][] = ['gap', 'covered', 'provided_on_site'];
+
+/** The coverage grid's cells, narrowed to the days the tool marks as ski days. */
+function skiCells(cov: Coverage, legs: Exposure[]): Coverage {
+  const ski = new Set(legs.flatMap((l) => l.days.filter((d) => d.ski_day).map((d) => d.day_id)));
+  return { ...cov, cells: cov.cells.filter((c) => ski.has(c.day_id)) };
+}
+
+/**
+ * What the trip is missing on its ski days. The items are summarizeCoverage's
+ * -- the function behind the coverage page's summary -- run over the same
+ * cells, narrowed to ski days, so the scene and that page cannot disagree.
+ */
+export function headline(cov: Coverage, legs: Exposure[]): SceneHeadline {
   const open = legs.flatMap((l) => l.open_questions.map((q) => q.key));
-  const labels = slots.map((s) => SLOT_DEFS[s as EquipmentSlot]?.label ?? s);
-  const parts = [];
-  if (labels.length) parts.push(`On its snow days this trip has nothing for: ${labels.join(', ')}.`);
-  if (open.length) parts.push('No capability covers grip on village ice (open question).');
-  return { text: parts.join(' ') || 'Nothing is missing on the days this trip is on snow.', slots, open_questions: open };
+  const ski_days = legs.reduce((n, l) => n + l.days.filter((d) => d.ski_day).length, 0);
+  const sub = open.length ? ['Open question: grip on village ice.'] : [];
+  if (cov.missing.length) {
+    return { text: `Cannot say what the ski days are missing: ${cov.missing.join('; ')}.`, sub, ski_days, items: [], open_questions: open };
+  }
+  const items = summarizeCoverage(skiCells(cov, legs));
+  const short = items.filter((m) => m.kind === 'short');
+  // One sentence per day count, most days first: summarizeCoverage's order.
+  const byDays = new Map<number, string[]>();
+  for (const m of items.filter((x) => x.kind === 'gap')) byDays.set(m.days, [...(byDays.get(m.days) ?? []), m.display]);
+  const dayWord = ski_days === 1 ? 'ski day' : 'ski days';
+  const parts = [...byDays].map(([days, names]) =>
+    `Missing on ${days === ski_days ? `all ${ski_days}` : `${days} of the ${ski_days}`} ${dayWord}: ${names.join(', ')}.`);
+  if (short.length) {
+    sub.unshift(`Owned but too few for the trip: ${short.map((m) => m.display).join(', ')}.`);
+  }
+  const text = parts.join(' ') || (ski_days ? `Nothing is missing on the ${ski_days} ${dayWord}.` : 'This trip has no ski days.');
+  return { text, sub, ski_days, items, open_questions: open };
+}
+
+/** Per ski leg: every capability its ski days need, as gap, covered or provided on site. */
+export function skiDayCoverage(cov: Coverage, legs: Exposure[]): Record<string, LegSkiCoverage> {
+  const cells = skiCells(cov, legs).cells;
+  return Object.fromEntries(legs.map((l) => {
+    const mine = cells.filter((c) => c.leg_id === l.leg_id);
+    const needs: SkiNeed[] = cov.slots.flatMap((s) => {
+      const cs = mine.filter((c) => c.slot === s.slot);
+      if (cs.length === 0) return [];
+      const status: SkiNeed['status'] = cs.some((c) => c.status === 'gap') ? 'gap'
+        : cs.some((c) => c.status === 'provided_on_site') ? 'provided_on_site' : 'covered';
+      return [{ slot: s.slot, display: s.display, status }];
+    }).sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+    const counts = { gap: 0, covered: 0, provided_on_site: 0 };
+    for (const n of needs) counts[n.status]++;
+    return [l.leg_id, {
+      label: cov.legs.find((x) => x.leg_id === l.leg_id)?.label ?? l.leg_id,
+      ski_days: l.days.filter((d) => d.ski_day).length,
+      needs, counts,
+    }];
+  }));
 }
 
 export async function buildScene(ctx: McpContext, tripId: string, terrainDir?: string) {
   const legs: Exposure[] = [];
-  for (const leg of skiLegs(openTrip(tripId, ctx.stateDir))) {
+  const trip = openTrip(tripId, ctx.stateDir);
+  const cov = computeCoverage(trip);
+  for (const leg of skiLegs(trip)) {
     legs.push(await getSnowExposure(ctx, { tripId, legId: leg.leg_id }));
   }
   return {
     trip_id: tripId,
     generated_at: new Date().toISOString(),
-    source: 'get_snow_exposure (src/mcp/tools-data.ts), one call per ski leg; terrain from AWS Terrain Tiles on disk',
-    headline: headline(legs),
+    source: 'get_snow_exposure (src/mcp/tools-data.ts), one call per ski leg; terrain from AWS Terrain Tiles on disk; headline and ski_day_coverage from computeCoverage (src/data/coverage.ts)',
+    headline: headline(cov, legs),
+    ski_day_coverage: skiDayCoverage(cov, legs),
     legs,
     terrain: Object.fromEntries(legs.map((l) => [l.leg_id, terrainFor(l, terrainDir)])),
     terrain_attribution: TERRAIN_ATTRIBUTION,

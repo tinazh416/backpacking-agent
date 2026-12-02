@@ -430,6 +430,7 @@ figure.snow-scene figcaption { font-size: 0.9rem; color: var(--muted); margin-to
 figure.snow-scene figcaption strong { color: var(--fg); }
 figure.snow-scene .notice-inline { color: var(--fg); }
 figure.snow-scene .attribution { font-size: 0.8rem; }
+figure.snow-scene .scene-notes { margin: 0.4rem 0 0; padding-left: 1.2rem; }
 
 .cov-cell.none { border: 1px dashed var(--line); background: transparent; cursor: default; }
 td .cov-cell.none { border-color: transparent; }

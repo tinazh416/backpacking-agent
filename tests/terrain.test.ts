@@ -11,7 +11,8 @@ import { dirname, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildGrid, contour, globalPixel, terrarium, tilePath, tilesFor, TERRAIN_DIR } from '../src/data/terrain/tiles.js';
-import { headline, terrainFor } from '../src/data/snow/scene.js';
+import { headline, skiDayCoverage, terrainFor } from '../src/data/snow/scene.js';
+import { summarizeCoverage, type Coverage } from '../src/data/coverage.js';
 import { TERRAIN_ATTRIBUTION } from '../src/data/terrain/card.js';
 
 /** A tile whose height rises 1 m per pixel eastwards from `base`, in Terrarium encoding. */
@@ -136,11 +137,55 @@ describe('terrain for a leg', () => {
 });
 
 describe('headline', () => {
-  it('names what is missing on snow days only, from the tool\'s own day records, plus the open question', () => {
-    const h = headline([exposure()]);
-    expect(h.slots).toEqual(['warm_socks']);
-    expect(h.text).toMatch(/nothing for: warm socks\./);
-    expect(h.text).toMatch(/open question/);
+  // Two ski days and one that is not. The cells are what the coverage grid
+  // would hold; only those on ski days may reach the headline or a strip.
+  const cell = (slot: string, day_id: string, status: string, shortfall: number | null = null) =>
+    ({ slot, day_id, leg_id: 'L2', status, shortfall, required: shortfall === null ? null : 3, recommendation: null, sourcing_window: null });
+  const cov = {
+    trip_id: 't', days: [], missing: [], anomalies: [],
+    legs: [{ leg_id: 'L2', label: 'UCPA Val Thorens', first_date: '2026-11-28', last_date: '2026-11-30', days: 3 }],
+    slots: ['baselayer_top', 'warm_socks', 'snow_eye_protection', 'swimwear', 'power_adapter', 'skis']
+      .map((slot) => ({ slot, label: slot, display: slot === 'snow_eye_protection' ? 'ski goggles' : slot.replace(/_/g, ' '), category: '' })),
+    cells: [
+      cell('power_adapter', 'd07', 'gap'), cell('warm_socks', 'd07', 'gap'),
+      cell('warm_socks', 'd08', 'gap'), cell('warm_socks', 'd09', 'gap'),
+      cell('snow_eye_protection', 'd08', 'gap'), cell('snow_eye_protection', 'd09', 'gap'),
+      cell('swimwear', 'd09', 'gap'),
+      cell('baselayer_top', 'd08', 'matched', 1), cell('baselayer_top', 'd09', 'matched', 1),
+      cell('skis', 'd08', 'provided_on_site'), cell('skis', 'd09', 'provided_on_site'),
+    ],
+  } as unknown as Coverage;
+  const leg = exposure({
+    days: [
+      { day_id: 'd07', date: '2026-11-28', month: 11, ski_day: false, on_snow: 'likely', coverage: 'gap', gap_slots: ['power_adapter', 'warm_socks'] },
+      { day_id: 'd08', date: '2026-11-29', month: 11, ski_day: true, on_snow: 'yes', coverage: 'gap', gap_slots: ['warm_socks', 'snow_eye_protection'] },
+      { day_id: 'd09', date: '2026-11-30', month: 11, ski_day: true, on_snow: 'yes', coverage: 'gap', gap_slots: ['warm_socks', 'snow_eye_protection', 'swimwear'] },
+    ],
+  });
+
+  it('is the coverage summary over the ski days\' cells, and nothing from any other day', () => {
+    const h = headline(cov, [leg]);
+    expect(h.ski_days).toBe(2);
+    expect(h.items).toEqual(summarizeCoverage({ ...cov, cells: cov.cells.filter((c) => c.day_id !== 'd07') }));
+    expect(h.text).toBe('Missing on all 2 ski days: ski goggles, warm socks. Missing on 1 of the 2 ski days: swimwear.');
+    expect(h.text).not.toMatch(/power adapter/);
+    expect(h.sub).toEqual(['Owned but too few for the trip: baselayer top.', 'Open question: grip on village ice.']);
+  });
+
+  it('says so when nothing is missing, and when coverage cannot be computed', () => {
+    const none = headline({ ...cov, cells: cov.cells.filter((c) => c.status === 'provided_on_site') }, [exposure({ ...leg, open_questions: [] })]);
+    expect(none).toMatchObject({ text: 'Nothing is missing on the 2 ski days.', sub: [], items: [] });
+    const unknown = headline({ ...cov, missing: ['MATCH (L4 has not run): needs cannot be marked matched or gap'] }, [leg]);
+    expect(unknown.text).toMatch(/^Cannot say what the ski days are missing: MATCH \(L4 has not run\)/);
+    expect(unknown.items).toEqual([]);
+  });
+
+  it('gives each leg one tile per need on its ski days: gap, covered or provided on site', () => {
+    const strip = skiDayCoverage(cov, [leg]).L2;
+    expect(strip).toMatchObject({ label: 'UCPA Val Thorens', ski_days: 2, counts: { gap: 3, covered: 1, provided_on_site: 1 } });
+    expect(strip.needs.map((n) => `${n.slot}:${n.status}`)).toEqual([
+      'warm_socks:gap', 'snow_eye_protection:gap', 'swimwear:gap', 'baselayer_top:covered', 'skis:provided_on_site',
+    ]);
   });
 
   it('carries the attribution the terrain source requires for Europe', () => {
