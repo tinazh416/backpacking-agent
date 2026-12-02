@@ -1020,6 +1020,44 @@ labelled as such. Nothing is faked. The conditions page shows the render with
 links to the scene JSON and the snow findings, and the required terrain
 attribution.
 
+**5. The interactive explorer.** The conditions page's main visual is a
+three.js scene (`@react-three/fiber`, `@react-three/drei`) you can orbit; the
+Blender render sits below it as the offline version. Nothing new is computed
+for it and nothing is downloaded: it reuses the tiles already in
+`data/raw/terrain/`.
+
+- **Data.** `GET /api/trips/<id>/explorer` (`src/data/explorer.ts`) reads
+  trip state, the warehouse and the tiles from disk on each request. Stops
+  and needs are `computeCoverage`'s days and cells; snow lines are
+  `get_snow_exposure`'s; heights and contours are `terrainFor()`'s, on a
+  101 × 101 grid (one height every 100 m) instead of the render's 161 × 161.
+- **What a leg draws** is decided on the server and said in words: real
+  `terrain`; a `schematic` elevation band when a matched resort has no usable
+  terrain, labelled "Schematic, not terrain" with the reason; `unmatched`
+  (Chamonix) and `unavailable` draw nothing and show a card saying so.
+- **Scene.** The surface is the height grid, exaggerated ×1.5 and labelled.
+  It is white above the selected month's snow line, with the line as a
+  contour, dashed when estimated. Village and lift levels are thinner
+  contours. No trees, buildings, sky or image textures.
+- **Timeline.** A slider with one stop per trip day, and play / pause. The
+  camera flies to the resort of the day's leg and the month follows the day.
+  A day that is not on a ski leg shows the leg's name and no terrain. The day
+  is kept in `?day=`, so a refresh lands on the same one.
+- **Markers.** One per day of a ski leg, in the app's status colours (the
+  day's worst need); larger for a ski day. The itinerary does not say where
+  on the mountain a day is spent, so markers stand in date order on a
+  west-east line through the resort's coordinates, and the legend says that
+  their place on the line is order, not location. Clicking one opens the
+  day's needs: missing, short, covered and by what, provided on site, and
+  the stage that wrote each.
+- **Loading.** three.js is a dynamic import in a client component with
+  `ssr: false`, so it loads only on this page and never renders on the server.
+  Without WebGL the page says so and the slider and panel still work.
+
+`node scripts/demo/explorer-check.mjs` drives it in a real browser against the
+running app (slider, play, a marker click, orbit, reset, refresh) and saves
+screenshots to `demo/explorer/`.
+
 ### Readiness: "Am I ready for this trip, and what do I still need?"
 
 One function, `readinessFor()` in `src/data/readiness.ts`, answers it from

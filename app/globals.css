@@ -905,6 +905,75 @@ figure.snow-scene .notice-inline { color: var(--fg); }
 figure.snow-scene .attribution { font-size: var(--text-xs); }
 figure.snow-scene .scene-notes { margin: var(--s-2) 0 0; padding-left: 1.2rem; }
 
+/* ---- The 3D trip explorer (conditions page) ----
+ * Marker and tick colours are the status colours above. --ex-ground is the one
+ * colour of its own: bare ground below the snow line, a flat tone, no texture. */
+:root { --ex-ground: #a59d8b; }
+.explorer .ex-head h2 { margin-top: 0; }
+.ex-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+.ex-body.with-panel { grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); }
+.ex-canvas { position: relative; height: min(62vh, 34rem); min-height: 22rem; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+.ex-canvas canvas { display: block; touch-action: none; }
+.ex-wait { margin: 0; padding: var(--s-5); color: var(--muted); }
+.ex-cover { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; padding: var(--s-5); background: var(--panel); }
+.ex-card { max-width: 34rem; padding: var(--s-5); border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--surface); text-align: center; }
+.ex-card h3 { margin: 0 0 var(--s-2); font-size: var(--text-lg); }
+.ex-card p { margin: 0; color: var(--muted); }
+.ex-caption { position: absolute; top: var(--s-3); left: var(--s-3); z-index: 7; display: flex; flex-direction: column; gap: 2px; max-width: min(24rem, 70%); padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: rgb(255 254 251 / 92%); color: var(--muted); font-size: var(--text-xs); pointer-events: none; }
+.ex-caption strong { color: var(--fg); font-family: var(--font-head); font-size: var(--text-md); }
+.ex-caption .ex-flag { color: var(--danger); font-weight: 600; }
+button.ex-reset { position: absolute; top: var(--s-3); right: var(--s-3); z-index: 7; }
+button.ex-reset, button.ex-play, button.ex-open, .ex-panel-head button { padding: var(--s-1) var(--s-4); border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font-size: var(--text-sm); }
+button.ex-play { min-width: 4.5rem; }
+button.ex-play[aria-pressed='true'] { background: var(--link-soft); border-color: var(--link); }
+.ex-controls { display: flex; align-items: flex-start; gap: var(--s-3); margin-top: var(--s-3); }
+.ex-slider { flex: 1 1 auto; min-width: 0; }
+.ex-slider input[type='range'] { display: block; width: 100%; margin: 0.3rem 0 0.2rem; accent-color: var(--link); }
+/* One tick per trip day under the slider. Inset by half a thumb so tick i sits under stop i. */
+.ex-ticks { display: flex; gap: 1px; margin: 0; padding: 0 8px; list-style: none; }
+.ex-ticks li { flex: 1 1 0; height: 0.55rem; border-radius: 2px; background: var(--st-none); }
+.ex-ticks li.st-gap { background: var(--st-gap); }
+.ex-ticks li.st-short { background: var(--st-short); }
+.ex-ticks li.st-matched { background: var(--st-matched); }
+.ex-ticks li.st-provided_on_site { background: var(--st-provided); }
+.ex-ticks li.elsewhere { opacity: 0.28; }
+.ex-ticks li.leg-start { margin-left: 4px; }
+.ex-ticks li.on { opacity: 1; outline: 2px solid var(--fg); outline-offset: 1px; }
+.ex-now { margin: var(--s-2) 0 0; font-size: var(--text-sm); }
+.ex-now .dot { margin-left: 0.1em; }
+.ex-panel { max-height: calc(min(62vh, 34rem) + 6rem); overflow-y: auto; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); font-size: var(--text-sm); }
+.ex-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.ex-panel h3 { margin: 0; font-size: var(--text-lg); }
+.ex-panel h4 { margin: var(--s-4) 0 var(--s-1); font-size: var(--text-sm); }
+.ex-panel ul { margin: 0; padding-left: 1.1rem; }
+.ex-panel li { margin: 0.3rem 0; }
+.ex-stage-tag { display: block; color: var(--muted); font-size: var(--text-xs); }
+.ex-legend { margin-top: var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.ex-legend ul { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin: 0 0 var(--s-2); padding: 0; list-style: none; font-size: var(--text-sm); }
+.ex-legend li { display: flex; align-items: center; }
+.ex-key { display: inline-block; margin-right: 0.45em; }
+.ex-key.big, .ex-key.small { border-radius: 50%; background: var(--muted); }
+.ex-key.big { width: 0.85em; height: 0.85em; margin-right: 0.2em; }
+.ex-key.small { width: 0.5em; height: 0.5em; }
+.ex-key.snow, .ex-key.ground { width: 1.1em; height: 0.8em; border: 1px solid var(--line-strong); border-radius: 2px; }
+.ex-key.snow { background: #fff; }
+.ex-key.ground { background: var(--ex-ground); }
+.ex-key.line { width: 1.8em; height: 0; border-top: 2px solid var(--muted); }
+.ex-key.line.dashed { border-top: 3px dashed var(--link); }
+.ex-key.line.solid { border-top: 3px solid var(--link); }
+.ex-key.line.village { border-top-color: var(--fg); }
+.ex-notes, .ex-attribution { margin: var(--s-2) 0 0; }
+.ex-attribution { font-size: var(--text-xs); }
+/* Labels over the scene: DOM beside the canvas, moved to their point each frame. */
+.ex-scene { position: absolute; inset: 0; overflow: hidden; }
+.ex-tag { position: absolute; top: 0; left: 0; z-index: 5; visibility: hidden; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: rgb(255 254 251 / 90%); color: var(--fg); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; pointer-events: none; user-select: none; }
+.ex-tag-wide { border-color: var(--danger); color: var(--danger); }
+@media (max-width: 900px) {
+  .ex-body.with-panel { grid-template-columns: minmax(0, 1fr); }
+  .ex-controls { flex-wrap: wrap; }
+  .ex-slider { flex-basis: 100%; order: 3; }
+}
+
 /* ---- Ready to go? ---- */
 
 main section.ready-panel { border-left: 6px solid var(--st-gap); }

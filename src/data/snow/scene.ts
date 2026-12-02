@@ -51,12 +51,13 @@ function level(g: TerrainGrid, m: number, what: string): ContourLevel {
   return { level_m: m, segments, note };
 }
 
-export function terrainFor(exp: Exposure, terrainDir?: string): LegTerrain {
+/** `n` is samples per side: 161 for the Blender scene, fewer for the browser. */
+export function terrainFor(exp: Exposure, terrainDir?: string, n = 161): LegTerrain {
   const r = exp.resort;
   if (!r) return { status: 'unavailable', reason: 'no resort matched this leg' };
   if (r.latitude === undefined || r.longitude === undefined) return { status: 'unavailable', reason: 'dim_resort has no coordinates for this resort' };
   if (r.location_suspect) return { status: 'unavailable', reason: 'dim_resort coordinates are flagged location_suspect; terrain there would be the wrong place' };
-  const built = buildGrid(r.latitude, r.longitude, 5000, 161, terrainDir);
+  const built = buildGrid(r.latitude, r.longitude, 5000, n, terrainDir);
   if ('missing' in built) {
     return { status: 'unavailable', reason: `terrain tiles not on disk (${built.missing.join(', ')}); run npm run terrain:fetch` };
   }

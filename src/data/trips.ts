@@ -23,7 +23,7 @@ export interface TripView {
   days: Day[];
 }
 
-const SKI_ACTIVITIES = new Set(['ski_resort_day', 'ski_resort_day_beginner']);
+export const SKI_ACTIVITIES: ReadonlySet<string> = new Set(['ski_resort_day', 'ski_resort_day_beginner']);
 
 export function openTrip(tripId: string, stateDir = 'state'): TripView {
   const store = new TripStore(tripId, stateDir, true);

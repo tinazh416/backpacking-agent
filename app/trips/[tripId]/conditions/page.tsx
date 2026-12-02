@@ -9,6 +9,7 @@ import { conditionsView, type LegConditionsView } from '../../../../src/data/con
 import { WAREHOUSE_FILE, openWarehouse } from '../../../../src/data/warehouse.js';
 import { REFERENT_LABEL } from '../../../../src/data/reconcile/claims.js';
 import { SnowCoverChart, SnowfallChart } from './charts.js';
+import { TripExplorer } from './explorer.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +50,7 @@ export default async function ConditionsPage({ params }: { params: Promise<{ tri
         From the warehouse (gold tables) beside the leg&apos;s own research. Missing data is drawn as a gap and never
         filled in; quarantined values are drawn as &times; at what the file said. Hover for values and sources.
       </p>
+      <TripExplorer tripId={tripId} />
       <SnowScene tripId={tripId} />
       {legs === null && <p className="notice">The warehouse is not built. Run <code>npm run data:load &amp;&amp; npm run data:transform</code>.</p>}
       {legs?.length === 0 && <p className="notice">No leg on this trip has a lift-served ski day.</p>}
@@ -89,6 +91,7 @@ function SnowScene({ tripId }: { tripId: string }) {
   const exag = real[0]?.[1].vertical_exaggeration;
   return (
     <figure className="snow-scene">
+      <p className="hint">The still version of the explorer above, rendered offline in Blender from the same data. It does not need WebGL.</p>
       <img
         src={`${base}/scene.png`}
         alt={`${scene.headline?.text ?? 'What the trip is missing on its ski days.'} Each ski leg is drawn as real terrain around its matched resort, seen from a three-quarter angle and shaded white above the snow line, with a strip of tiles in front of it: one tile per need on the leg's ski days, coloured gap, covered or provided on site.`}
