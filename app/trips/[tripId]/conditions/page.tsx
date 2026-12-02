@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { openTripForPage } from '../../../../src/web/data-pages.js';
 import { conditionsView, type LegConditionsView } from '../../../../src/data/conditions-view.js';
 import { WAREHOUSE_FILE, openWarehouse } from '../../../../src/data/warehouse.js';
+import { REFERENT_LABEL } from '../../../../src/data/reconcile/claims.js';
 import { SnowCoverChart, SnowfallChart } from './charts.js';
 
 export const dynamic = 'force-dynamic';
@@ -135,11 +136,14 @@ function LegSection({ leg }: { leg: LegConditionsView }) {
                   <td>
                     {c.research.length === 0 ? '-' : (
                       <ul>{c.research.map((r, i) => (
-                        <li key={i} title={r.excerpt}>{r.value} <span className="hint">({r.topic}, {r.as_of}, conf {r.confidence})</span></li>
+                        <li key={i} title={r.excerpt}>{r.value} <span className="hint">({r.topic}, {r.as_of}, conf {r.confidence}{r.refers_to && r.refers_to !== c.dataset.measures ? `; ${REFERENT_LABEL[r.refers_to]}, not compared` : ''})</span></li>
                       ))}</ul>
                     )}
                   </td>
-                  <td>{c.verdict.replaceAll('_', ' ')}</td>
+                  <td>
+                    {c.verdict.replaceAll('_', ' ')}
+                    {c.verdict === 'not_comparable' && <><br /><span className="hint">{c.why}</span></>}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -47,7 +47,7 @@ export const TOOLS: ToolDef[] = [
     handler: (ctx) => (a) => getResearch(ctx, a) },
   { name: 'get_lineage', description: 'Who wrote something and when. A trip-state key ("TRIP#<tripId>#MATCH") gives the stage and timestamp; a warehouse table ("gold.dim_resort") gives the SQL file that builds it and the tables it reads.',
     shape: { key: str('A trip-state key or a gold./silver. table name.') }, handler: (ctx) => (a) => getLineage(ctx, a) },
-  { name: 'get_conditions', description: 'For one ski leg: the matched resort, dataset values (monthly snow cover, daily snowfall by month, elevations), the leg\'s conditions research, and where they disagree, side by side.',
+  { name: 'get_conditions', description: 'For one ski leg: the matched resort, dataset values (monthly snow cover, daily snowfall by month, elevations), the leg\'s conditions research, and a verdict per comparison (agree, disagree, or not_comparable when research states a different quantity, such as village elevation against the lowest lift), side by side.',
     shape: { tripId: TRIP, legId: LEG }, handler: (ctx) => (a) => getConditions(ctx, a) },
   { name: 'get_data_quality', description: 'Dataset card, license, and quarantine counts by rule, for one source or all of them.',
     shape: { source: str('Optional: "ski-resorts" or "resort-daily-snowfall".') }, handler: (ctx) => (a) => getDataQuality(ctx, a) },

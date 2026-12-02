@@ -6,11 +6,17 @@
  * neither side is declared right: a disagreement is reported with both values
  * and their provenance, and the person decides. Pure function; the caller
  * supplies the research records and the dataset facts.
+ *
+ * Only like-for-like figures are compared. Each dataset field says what it
+ * measures and each research claim says what it refers to; a row whose
+ * research all measures something else ("ski area lowest lift vs village
+ * elevation") is `not_comparable`, never `disagree`. The web page, the
+ * get_conditions tool, readiness and the snow findings all read this verdict.
  */
 
 import type { ResearchRecord } from '../trips.js';
 import type { ResortFacts } from './dataset.js';
-import { extractClaims, type ClaimKind, type Position } from './claims.js';
+import { extractClaims, REFERENT_LABEL, type ClaimKind, type Position, type Referent } from './claims.js';
 
 /** How far apart two numbers can be and still agree. */
 export const TOLERANCE = { elevation_m: 150 } as const;
@@ -18,6 +24,7 @@ export const TOLERANCE = { elevation_m: 150 } as const;
 export interface ResearchClaim {
   value: number;
   position: Position | null;
+  refers_to: Referent | null;
   excerpt: string;
   topic: string;
   as_of: string;
@@ -29,17 +36,23 @@ export interface Comparison {
   quantity: string;
   kind: ClaimKind;
   position: Position;
-  dataset: { value: number | string | null; field: string; source: string; note?: string };
+  dataset: { value: number | string | null; field: string; source: string; measures: Referent; note?: string };
   research: ResearchClaim[];
-  verdict: 'agree' | 'disagree' | 'no_research' | 'no_dataset_value';
+  verdict: Verdict;
+  /** One line. For not_comparable, the two quantities: "ski area lowest lift vs village elevation". */
   why: string;
 }
+
+/** agree / disagree are only ever given for like-for-like values. */
+export type Verdict = 'agree' | 'disagree' | 'not_comparable' | 'no_research' | 'no_dataset_value';
 
 export interface LegConditions {
   leg_id: string;
   months: number[];
   comparisons: Comparison[];
   disagreements: Comparison[];
+  /** Rows where research states only a different quantity than the dataset field. */
+  not_comparable: Comparison[];
   /** Numbers found in research that have no position word, so were not compared. */
   uncompared_claims: (ResearchClaim & { kind: ClaimKind })[];
   warnings: string[];
@@ -60,17 +73,25 @@ function compare(
   dataset: Comparison['dataset'], claims: ResearchClaim[],
   agrees: (v: number) => boolean, describe: string,
 ): Comparison {
+  const row = { quantity, kind, position, dataset, research: claims };
   if (dataset.value === null) {
-    return { quantity, kind, position, dataset, research: claims, verdict: 'no_dataset_value', why: `the dataset has no ${describe}` };
+    return { ...row, verdict: 'no_dataset_value', why: `the dataset has no ${describe}` };
   }
   if (claims.length === 0) {
-    return { quantity, kind, position, dataset, research: claims, verdict: 'no_research', why: `no research finding states a ${describe}` };
+    return { ...row, verdict: 'no_research', why: `no research finding states a ${describe}` };
   }
-  const off = claims.filter((c) => !agrees(c.value));
+  const like = claims.filter((c) => c.refers_to === dataset.measures);
+  const unlike = [...new Set(claims.filter((c) => c.refers_to !== dataset.measures)
+    .map((c) => (c.refers_to ? REFERENT_LABEL[c.refers_to] : 'an unstated quantity')))];
+  if (like.length === 0) {
+    return { ...row, verdict: 'not_comparable', why: `${REFERENT_LABEL[dataset.measures]} vs ${unlike.join(', ')}` };
+  }
+  const aside = unlike.length ? `; ${unlike.join(', ')} figures not compared` : '';
+  const off = like.filter((c) => !agrees(c.value));
   return off.length
-    ? { quantity, kind, position, dataset, research: claims, verdict: 'disagree',
-        why: `research says ${[...new Set(off.map((c) => c.value))].join(', ')}; dataset says ${dataset.value}` }
-    : { quantity, kind, position, dataset, research: claims, verdict: 'agree', why: 'every research figure is within tolerance of the dataset' };
+    ? { ...row, verdict: 'disagree',
+        why: `research says ${[...new Set(off.map((c) => c.value))].join(', ')}; dataset says ${dataset.value}${aside}` }
+    : { ...row, verdict: 'agree', why: `every like-for-like research figure is within tolerance of the dataset${aside}` };
 }
 
 export function reconcileLeg(
@@ -86,11 +107,11 @@ export function reconcileLeg(
 
   const comparisons: Comparison[] = [
     compare('base elevation (m)', 'elevation_m', 'base',
-      { value: r.lowest_point_m, field: 'dim_resort.lowest_point_m', source: 'ski-resorts',
+      { value: r.lowest_point_m, field: 'dim_resort.lowest_point_m', source: 'ski-resorts', measures: 'lowest_lift',
         note: 'lowest lift-served point of the whole ski area as listed, which can be far below the village' },
       pick('elevation_m', 'base'), (v) => Math.abs(v - (r.lowest_point_m ?? 0)) <= TOLERANCE.elevation_m, 'base elevation'),
     compare('top elevation (m)', 'elevation_m', 'top',
-      { value: r.highest_point_m, field: 'dim_resort.highest_point_m', source: 'ski-resorts' },
+      { value: r.highest_point_m, field: 'dim_resort.highest_point_m', source: 'ski-resorts', measures: 'highest_lift' },
       pick('elevation_m', 'top'), (v) => Math.abs(v - (r.highest_point_m ?? 0)) <= TOLERANCE.elevation_m, 'top elevation'),
   ];
 
@@ -101,7 +122,7 @@ export function reconcileLeg(
   comparisons.push(
     compare('base snow depth (cm)', 'snow_depth_cm', 'base',
       { value: range ? `${range.lo}-${range.hi}` : null, field: 'fact_snowfall_daily.base_depth_cm, p10-p90 for the leg\'s months',
-        source: 'resort-daily-snowfall',
+        source: 'resort-daily-snowfall', measures: 'base_snow_depth',
         note: facts.snowfall_by_month.length ? `${inMonths.reduce((n, m) => n + m.seasons, 0)} season-months of data, 2009-2017` : 'this resort has no daily snowfall file' },
       pick('snow_depth_cm', 'base'), (v) => !!range && v >= range.lo && v <= range.hi, 'base snow depth for these months'),
   );
@@ -111,6 +132,7 @@ export function reconcileLeg(
     months,
     comparisons,
     disagreements: comparisons.filter((c) => c.verdict === 'disagree'),
+    not_comparable: comparisons.filter((c) => c.verdict === 'not_comparable'),
     uncompared_claims: all.filter((c) => c.position === null),
     warnings,
   };

@@ -41,6 +41,7 @@ export async function getConditions(ctx: McpContext, args: Args) {
       research,
       comparisons: leg.conditions?.comparisons ?? [],
       disagreements: leg.conditions?.disagreements ?? [],
+      not_comparable: leg.conditions?.not_comparable ?? [],
       warnings: leg.match.status === 'unresolved'
         ? ['No resort matched, so there are no dataset values for this leg. The candidates are listed under resort_match.']
         : leg.conditions?.warnings ?? [],
@@ -48,6 +49,7 @@ export async function getConditions(ctx: McpContext, args: Args) {
         'Snow cover is 2022 only, by month, for the resort\'s 0.25 degree grid cell. A month with cover_basis = absent_treated_as_zero was missing from the source and counted as 0%.',
         'Daily snowfall exists for four North American resorts, 2009 to 2017.',
         'Research is shown as recorded and is never changed by this comparison.',
+        'A comparison is not_comparable when research only states a different quantity from the dataset field (e.g. village elevation against the ski area\'s lowest lift); its why names both. agree and disagree are only for like-for-like values.',
       ],
     };
   });

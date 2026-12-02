@@ -130,12 +130,16 @@ describe('mcp server', () => {
     expect(t.reads).toContain('silver.snowfall_daily');
   });
 
-  it('get_conditions: dataset, research and disagreements side by side', async () => {
+  it('get_conditions: dataset, research and verdicts side by side', async () => {
     const { json } = await call('get_conditions', { tripId: FRENCH, legId: 'L2-val-thorens-ucpa' });
     expect(json.resort_match).toMatchObject({ status: 'matched', resort_id: 74 });
     expect(json.dataset.snow_cover.length).toBeGreaterThan(0);
     expect(json.research.length).toBeGreaterThan(0);
-    expect(json.disagreements.map((d: { quantity: string }) => d.quantity)).toContain('base elevation (m)');
+    const byQ = Object.fromEntries(json.comparisons.map((c: { quantity: string; verdict: string; why: string }) => [c.quantity, c]));
+    expect(byQ['base elevation (m)']).toMatchObject({ verdict: 'not_comparable', why: 'ski area lowest lift vs village elevation' });
+    expect(byQ['top elevation (m)'].verdict).toBe('agree');
+    expect(json.disagreements.map((d: { quantity: string }) => d.quantity)).not.toContain('base elevation (m)');
+    expect(json.not_comparable.map((d: { quantity: string }) => d.quantity)).toEqual(['base elevation (m)']);
 
     const cham = (await call('get_conditions', { tripId: FRENCH, legId: 'L6-chamonix-ucpa' })).json;
     expect(cham.resort_match.status).toBe('unresolved');

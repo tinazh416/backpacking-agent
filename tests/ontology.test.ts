@@ -74,7 +74,7 @@ describe('instance export', () => {
         { SELECT ?cell (COUNT(?o) AS ?months) WHERE { ?o tr:ofGridCell ?cell } GROUP BY ?cell }
         ?c tr:forLeg ?l ; tr:quantity "base elevation (m)" ; tr:verdict ?verdict .
       }`);
-    expect(rows).toEqual([{ resort: '74', months: '2', verdict: 'disagree' }]);
+    expect(rows).toEqual([{ resort: '74', months: '2', verdict: 'not_comparable' }]);
   });
 
   it('exports the trip side without a warehouse, and never writes to state/', async () => {

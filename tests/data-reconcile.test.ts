@@ -115,14 +115,41 @@ function record(finding: string, as_of = '2027-01-10'): ResearchRecord {
 }
 
 describe('reconcileLeg', () => {
-  it('reports a disagreement with both values side by side', () => {
+  it('calls base elevation vs village elevation not comparable, and still compares top against top', () => {
     const r = reconcileLeg('L1', [2], [record('Mountain Village sits at 2900m base, and lifts run up to 3800m.')], facts());
     const base = r.comparisons.find((c) => c.quantity.startsWith('base elevation'))!;
-    expect(base.verdict).toBe('disagree');
+    expect(base.verdict).toBe('not_comparable');
+    expect(base.why).toBe('ski area lowest lift vs village elevation');
     expect(base.dataset.value).toBe(2659);
-    expect(base.research[0]).toMatchObject({ value: 2900, topic: 'conditions:snow', as_of: '2027-01-10' });
+    expect(base.research[0]).toMatchObject({ value: 2900, refers_to: 'village_elevation', topic: 'conditions:snow', as_of: '2027-01-10' });
     expect(r.comparisons.find((c) => c.quantity.startsWith('top elevation'))!.verdict).toBe('agree');
-    expect(r.disagreements).toHaveLength(1);
+    expect(r.disagreements).toHaveLength(0);
+    expect(r.not_comparable.map((c) => c.quantity)).toEqual(['base elevation (m)']);
+  });
+
+  it('reports a like-for-like disagreement with both values side by side', () => {
+    const r = reconcileLeg('L1', [2], [record('The lowest lift is at 2900m. Lifts serve terrain up to 3300m.')], facts());
+    const base = r.comparisons.find((c) => c.quantity.startsWith('base elevation'))!;
+    expect(base.verdict).toBe('disagree');
+    expect(base.research[0]).toMatchObject({ value: 2900, refers_to: 'lowest_lift' });
+    const top = r.comparisons.find((c) => c.quantity.startsWith('top elevation'))!;
+    expect(top.verdict).toBe('disagree');
+    expect(top.why).toBe('research says 3300; dataset says 3815');
+    expect(r.disagreements.map((c) => c.quantity)).toEqual(['base elevation (m)', 'top elevation (m)']);
+  });
+
+  it('compares only the like-for-like figures when a row has both kinds', () => {
+    const r = reconcileLeg('L1', [2], [record('The village sits at 2900m. The lowest lift is at 2700m.')], facts());
+    const base = r.comparisons.find((c) => c.quantity.startsWith('base elevation'))!;
+    expect(base.verdict).toBe('agree');
+    expect(base.why).toMatch(/village elevation figures not compared/);
+  });
+
+  it('does not compare a mountain summit with the top of the lifts', () => {
+    const r = reconcileLeg('L1', [2], [record('Views to the summit at 4200m')], facts());
+    const top = r.comparisons.find((c) => c.quantity.startsWith('top elevation'))!;
+    expect(top.verdict).toBe('not_comparable');
+    expect(top.why).toBe('ski area highest lift vs mountain summit');
   });
 
   it('compares base depth against the dataset range for the leg\'s months only', () => {
@@ -180,7 +207,10 @@ describe.skipIf(!realWarehouse)('the French trip against the real warehouse (run
       expect(byLeg['L3-tignes-ucpa'].match).toMatchObject({ status: 'matched', resort_id: 57 });
       expect(byLeg['L6-chamonix-ucpa'].match.status).toBe('unresolved');
       const vt = byLeg['L2-val-thorens-ucpa'].conditions!;
-      expect(vt.disagreements.map((d) => d.quantity)).toEqual(['base elevation (m)']);
+      expect(vt.disagreements).toEqual([]);
+      expect(vt.not_comparable.map((d) => d.quantity)).toEqual(['base elevation (m)']);
+      expect(vt.not_comparable[0].why).toBe('ski area lowest lift vs village elevation');
+      expect(vt.comparisons.find((c) => c.quantity === 'top elevation (m)')!.verdict).toBe('agree');
       const [{ n }] = await query<{ n: number }>(wh.conn, 'SELECT count(*)::INTEGER AS n FROM gold.dim_resort WHERE resort_id = 74');
       expect(n).toBe(1);
     } finally {

@@ -141,7 +141,7 @@ tr:rule a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue .
 tr:action a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue ; rdfs:comment "row_excluded | value_nulled | flagged" .
 tr:rawValue a owl:DatatypeProperty ; rdfs:domain tr:QualityIssue .
 tr:quantity a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
-tr:verdict a owl:DatatypeProperty ; rdfs:domain tr:Comparison ; rdfs:comment "agree | disagree | no_research | no_dataset_value" .
+tr:verdict a owl:DatatypeProperty ; rdfs:domain tr:Comparison ; rdfs:comment "agree | disagree | not_comparable | no_research | no_dataset_value. agree and disagree only for like-for-like values; not_comparable when research states a different quantity" .
 tr:datasetValue a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
 tr:datasetField a owl:DatatypeProperty ; rdfs:domain tr:Comparison .
 tr:researchValue a owl:DatatypeProperty ; rdfs:domain tr:Comparison .

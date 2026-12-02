@@ -720,7 +720,7 @@ annotated `readOnlyHint`. Opening the warehouse per call means
 | `get_coverage(tripId, slot?, dayId?)` | per slot and day: matched / gap / provided_on_site, with the matched items. With `slot` or `dayId`: each cell's rationale, confidence and which stage wrote it |
 | `get_research(tripId, legId?, topic?)` | findings with confidence and as_of, newest first, older records still listed. With neither filter, an index (a long trip's findings run to hundreds of KB) |
 | `get_lineage(key)` | for a trip-state key, `written_by` and `written_at`; for `gold.<table>`, the SQL file that builds it and the tables it reads |
-| `get_conditions(tripId, legId)` | the matched resort, dataset values, the leg's conditions research, and disagreements, side by side (step 4) |
+| `get_conditions(tripId, legId)` | the matched resort, dataset values, the leg's conditions research, and a verdict per comparison (`agree`, `disagree`, or `not_comparable` when research states a different quantity), side by side (step 4) |
 | `get_data_quality(source?)` | dataset card, license, quarantine counts by rule, a few quarantined rows per rule |
 
 **Errors are instructions.** Each says what was missing and where to find it
@@ -810,7 +810,7 @@ checks the query still returns it.
 |---|---|
 | Which ski days need a capability nothing I own satisfies? | insulated waterproof gloves, snow eye protection and warm socks on all 17 ski days; swimwear on 2 |
 | Which conditions facts for a leg come from a source with an unknown license? | none: the French resorts have no daily snowfall file, and the rest is CC BY |
-| Which legs have research that disagrees with the dataset? | Val Thorens (base 2300m vs 1110m) and Tignes (2100m vs 1550m) |
+| Which legs have research that does not line up with the dataset? | Val Thorens (village 2300m vs lowest lift 1110m) and Tignes (2100m vs 1550m), both `not_comparable`: different quantities, not a disagreement |
 | Which resort did each ski leg resolve to? | Val Thorens to 74, Tignes to 57, Chamonix unresolved among 3 |
 | Which research was superseded by a newer `as_of` and is still kept? | 17 to 31 older findings on every leg, because research is append-only (Val Thorens and Tignes include the September snow records the step 8 findings superseded) |
 
@@ -886,7 +886,9 @@ Clicking a cell shows the details:
   14 February 2009 sits at the top of the scale). The unknown-license source
   is labelled local use only.
 - **Research beside the data:** the step 4 comparison table, with
-  disagreements highlighted.
+  disagreements highlighted. A row whose research measures something else
+  (village elevation against the ski area's lowest lift) reads `not
+  comparable`, with the two quantities named under it.
 
 Charts are plain SVG rendered on the server. Hovering gives the value and its
 source. `@duckdb/node-api` is in `serverExternalPackages` in
@@ -1080,8 +1082,9 @@ and what is that based on?"**
 - the snow line in November and December, estimated from 2022 snow cover, so
   low confidence;
 - the 2,300 m village above it;
-- the web research it disagrees with (base 2,300 m against the dataset's
-  1,110 m lowest lift point);
+- the web research beside it, with base elevation marked not comparable
+  (the 2,300 m village against the dataset's 1,110 m lowest lift point,
+  which are different quantities);
 - the open question it raised, because no capability slot covers grip on ice.
 
 Open the conditions page to show the same data, and the 3D scene on real
