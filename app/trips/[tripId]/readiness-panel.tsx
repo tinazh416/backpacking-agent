@@ -37,20 +37,20 @@ export function ReadinessPanel({ r }: { r: Readiness }) {
               const items = r.buy.filter((i) => i.where === w);
               return items.length ? (
                 <div key={w}>
-                  <h3>{WHERE_LABEL[w]} ({items.length})</h3>
+                  <h3><span className="dot st-gap" aria-hidden="true" />{WHERE_LABEL[w]} ({items.length})</h3>
                   <ul>{items.map((i) => <Line key={i.slot} i={i} />)}</ul>
                 </div>
               ) : null;
             })}
             {r.short.length > 0 && (
               <div>
-                <h3>Top up: you own some, but not enough ({r.short.length})</h3>
+                <h3><span className="dot st-short" aria-hidden="true" />Top up: you own some, but not enough ({r.short.length})</h3>
                 <ul>{r.short.map((i) => <Line key={i.slot} i={i} top />)}</ul>
               </div>
             )}
           </div>
           {r.provided_on_site.length > 0 && (
-            <p className="hint">Provided on site, do not pack: {r.provided_on_site.map((p) => p.display).join(', ')}.</p>
+            <p className="hint provided"><span className="dot st-provided" aria-hidden="true" />Provided on site, do not pack: {r.provided_on_site.map((p) => p.display).join(', ')}.</p>
           )}
           {r.unresolved.length > 0 && (
             <details>

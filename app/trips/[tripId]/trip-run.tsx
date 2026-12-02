@@ -5,6 +5,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { TripView } from '../../../src/web/jobs.js';
 import type { PendingQuestion, RunStage } from '../../../src/types.js';
 import { STATUS_LABEL, acceptsAnswer, statusMessage } from '../../status.js';
+import { TripNav } from './trip-nav.js';
 
 const POLL_MS = 2000;
 
@@ -57,9 +58,10 @@ function researchSummary(topics: string[]): string {
 /**
  * `panel` is the server-rendered "Ready to go?" answer. It reads trip state at
  * page load and is passed in rather than fetched here, so it is the same
- * object the export and get_readiness return.
+ * object the export and get_readiness return. `timeline` is the same reading
+ * of the same object, drawn across the dates.
  */
-export function TripRun({ tripId, panel }: { tripId: string; panel?: ReactNode }) {
+export function TripRun({ tripId, panel, timeline }: { tripId: string; panel?: ReactNode; timeline?: ReactNode }) {
   const [trip, setTrip] = useState<TripView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -118,16 +120,14 @@ export function TripRun({ tripId, panel }: { tripId: string; panel?: ReactNode }
 
   return (
     <>
+      <p className="crumbs"><a href="/#trips">All trips</a> / {trip.trip_id}</p>
       <h1>{trip.name ?? trip.trip_id}</h1>
-      <p className="lede">
+      <p className="trip-head">
         <span className={`status status-${trip.status}`}>{STATUS_LABEL[trip.status]}</span>
-        {trip.name && <span className="hint"> {trip.trip_id}</span>}
+        {trip.name && <span className="hint">{trip.trip_id}</span>}
       </p>
-      <p className="crumbs">
-        <a href={`/trips/${tripId}/coverage`}>Coverage by day</a>
-        {' · '}
-        <a href={`/trips/${tripId}/conditions`}>Snow conditions</a>
-      </p>
+      <TripNav tripId={tripId} current="plan" />
+      {timeline}
       {panel}
       {problem && <p className="error">{problem}</p>}
 
@@ -196,7 +196,7 @@ export function TripRun({ tripId, panel }: { tripId: string; panel?: ReactNode }
             </thead>
             <tbody>
               {trip.legs.map((leg) => (
-                <tr key={leg.leg_id}>
+                <tr key={leg.leg_id} id={`leg-${leg.leg_id}`}>
                   <td>{leg.leg_id}</td>
                   <td>{leg.location}</td>
                   <td>{leg.start_date}</td>

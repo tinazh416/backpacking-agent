@@ -1,6 +1,9 @@
 import { notFound } from 'next/navigation';
 import { computeCoverage, groupMissing, missingSentence, summarizeCoverage, type Coverage, type MissingItem } from '../../../../src/data/coverage.js';
+import { readinessFor } from '../../../../src/data/readiness.js';
 import { openTripForPage } from '../../../../src/web/data-pages.js';
+import { TripTimeline, timelineLegs } from '../timeline.js';
+import { TripNav } from '../trip-nav.js';
 import { CoverageGrid } from './coverage-grid.js';
 
 export const dynamic = 'force-dynamic';
@@ -10,22 +13,43 @@ export const dynamic = 'force-dynamic';
  * from computeCoverage() -- the function the MCP get_coverage tool calls -- so
  * the page, its summary and the tool cannot disagree.
  */
-export default async function CoveragePage({ params }: { params: Promise<{ tripId: string }> }) {
+export default async function CoveragePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ tripId: string }>;
+  searchParams: Promise<{ leg?: string | string[] }>;
+}) {
   const { tripId } = await params;
+  const { leg } = await searchParams;
   const found = openTripForPage(tripId);
   if (!found) notFound();
   const coverage = computeCoverage(found.trip);
   const missing = summarizeCoverage(coverage);
+  // ?leg= narrows the grid to one leg's days. A view of the same cells, held
+  // in the URL so it survives a refresh; an id that is not a leg of this trip
+  // is ignored rather than drawn as an empty grid.
+  const focus = coverage.legs.find((l) => l.leg_id === leg) ?? null;
+  const base = `/trips/${tripId}/coverage`;
+  const legs = timelineLegs(coverage.legs, await readinessFor(tripId, found.stateDir));
 
   return (
-    <main className="wide">
-      <p className="crumbs"><a href={`/trips/${tripId}`}>{tripId}</a> / coverage</p>
+    <div className="wide">
+      <p className="crumbs"><a href="/#trips">All trips</a> / <a href={`/trips/${tripId}`}>{tripId}</a> / coverage</p>
       <h1>What each day needs, and what answers it</h1>
+      <TripNav tripId={tripId} current="coverage" />
+      <TripTimeline
+        legs={legs}
+        hrefFor={(legId) => `${base}?leg=${encodeURIComponent(legId)}#grid`}
+        current={focus?.leg_id}
+        hint={focus ? `The grid below shows ${focus.label} only.` : 'Click a leg to narrow the grid below to its days.'}
+        action={focus ? <a href={`${base}#grid`}>Show all legs</a> : undefined}
+      />
       {coverage.missing.map((m) => <p key={m} className="notice">{m}</p>)}
       {coverage.anomalies.map((m) => <p key={m} className="error">{m}</p>)}
       <MissingSummary items={missing} coverage={coverage} />
-      <CoverageGrid coverage={coverage} missingSlots={missing.map((m) => m.slot)} />
-    </main>
+      <CoverageGrid coverage={coverage} missingSlots={missing.map((m) => m.slot)} focusLeg={focus?.leg_id ?? null} />
+    </div>
   );
 }
 
@@ -74,13 +98,13 @@ function MissingSummary({ items, coverage }: { items: MissingItem[]; coverage: C
       <p className="hint">Day counts are the days the need falls on. Details per item, with sourcing advice:</p>
       {gaps.length > 0 && (
         <>
-          <h3>Nothing you own covers these ({gaps.length})</h3>
+          <h3><span className="dot st-gap" aria-hidden="true" />Nothing you own covers these ({gaps.length})</h3>
           <ul>{gaps.map((m) => <MissingLine key={m.slot} m={m} coverage={coverage} />)}</ul>
         </>
       )}
       {short.length > 0 && (
         <>
-          <h3>You own some, but not enough for the trip ({short.length})</h3>
+          <h3><span className="dot st-short" aria-hidden="true" />You own some, but not enough for the trip ({short.length})</h3>
           <ul>{short.map((m) => <MissingLine key={m.slot} m={m} coverage={coverage} />)}</ul>
         </>
       )}

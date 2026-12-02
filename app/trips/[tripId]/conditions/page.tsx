@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { notFound } from 'next/navigation';
+import { computeCoverage } from '../../../../src/data/coverage.js';
+import { readinessFor } from '../../../../src/data/readiness.js';
 import { openTripForPage } from '../../../../src/web/data-pages.js';
+import { TripTimeline, timelineLegs } from '../timeline.js';
+import { TripNav } from '../trip-nav.js';
 import { conditionsView, type LegConditionsView } from '../../../../src/data/conditions-view.js';
 import { WAREHOUSE_FILE, openWarehouse } from '../../../../src/data/warehouse.js';
 import { REFERENT_LABEL } from '../../../../src/data/reconcile/claims.js';
@@ -25,10 +29,22 @@ export default async function ConditionsPage({ params }: { params: Promise<{ tri
     }
   }
 
+  // The same timeline as the other trip pages. A leg links to its section
+  // here only if it has one: this page draws the ski legs and no others.
+  const timeline = timelineLegs(computeCoverage(found.trip).legs, await readinessFor(tripId, found.stateDir));
+  const drawn = new Set(legs?.map((l) => l.leg_id));
+
   return (
-    <main className="wide">
-      <p className="crumbs"><a href={`/trips/${tripId}`}>{tripId}</a> / conditions</p>
+    <div className="wide">
+      <p className="crumbs"><a href="/#trips">All trips</a> / <a href={`/trips/${tripId}`}>{tripId}</a> / conditions</p>
       <h1>Snow conditions for the ski legs</h1>
+      <TripNav tripId={tripId} current="conditions" />
+      <TripTimeline
+        legs={timeline}
+        hrefFor={(legId) => (drawn.has(legId) ? `#leg-${legId}` : null)}
+        hint="Coloured by what each leg is still missing. Click a ski leg to jump to its conditions."
+        inertReason={legs === null ? 'Nothing on this page for it: the warehouse is not built' : 'Nothing on this page for it: no lift-served ski day'}
+      />
       <p className="hint">
         From the warehouse (gold tables) beside the leg&apos;s own research. Missing data is drawn as a gap and never
         filled in; quarantined values are drawn as &times; at what the file said. Hover for values and sources.
@@ -37,7 +53,7 @@ export default async function ConditionsPage({ params }: { params: Promise<{ tri
       {legs === null && <p className="notice">The warehouse is not built. Run <code>npm run data:load &amp;&amp; npm run data:transform</code>.</p>}
       {legs?.length === 0 && <p className="notice">No leg on this trip has a lift-served ski day.</p>}
       {legs?.map((leg) => <LegSection key={leg.leg_id} leg={leg} />)}
-    </main>
+    </div>
   );
 }
 
@@ -126,7 +142,7 @@ function SnowScene({ tripId }: { tripId: string }) {
 function LegSection({ leg }: { leg: LegConditionsView }) {
   const months = leg.months.map((m) => MONTHS[m - 1]).join(', ');
   return (
-    <section className="cond-leg">
+    <section className="cond-leg" id={`leg-${leg.leg_id}`}>
       <h2>{leg.leg_id}</h2>
       <p>{leg.location} &middot; {leg.start_date}, {leg.duration_days} days ({months})</p>
       {leg.match.status === 'unresolved' ? (
