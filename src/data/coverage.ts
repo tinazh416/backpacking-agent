@@ -54,8 +54,8 @@ export interface Coverage {
   /** Legs in date order, with a short place name for headers ("UCPA Val Thorens"). */
   legs: { leg_id: string; label: string; first_date: string; last_date: string; days: number }[];
   /**
-   * `label` is SLOT_DEFS' functional label; `display` is the same words with a
-   * capital, for people. `slot` is the vocabulary name, unchanged.
+   * `label` is SLOT_DEFS' functional label; `display` is the plain name a
+   * person would use ("ski goggles"). `slot` is the vocabulary name, unchanged.
    */
   slots: { slot: EquipmentSlot; label: string; display: string; category: string }[];
   cells: CoverageCell[];
@@ -161,10 +161,37 @@ function lineage(store: TripView['store'], key: string) {
   return { key, stage: r?.written_by ?? 'unknown', at: r?.written_at ?? 'unknown' };
 }
 
-/** SLOT_DEFS' label with a capital first letter. Display only; the vocabulary is untouched. */
+/**
+ * What a person would call a slot. Display only: the vocabulary name and
+ * SLOT_DEFS' functional label are untouched and shown beside it in the cell
+ * details. A slot not listed here is already plain and shows its label.
+ */
+const PLAIN_LABEL: Partial<Record<EquipmentSlot, string>> = {
+  baselayer_top: 'thermal top',
+  baselayer_bottom: 'thermal leggings',
+  insulating_midlayer: 'warm midlayer',
+  waterproof_shell: 'rain jacket',
+  presentable_top_video_call: 'top for video calls',
+  presentable_outfit_full: 'smart outfit',
+  presentable_evening_layer: 'evening layer',
+  neck_protection: 'neck gaiter',
+  walking_shoes_cold_wet: 'waterproof walking shoes',
+  mountaineering_boots: 'mountaineering boots',
+  snow_eye_protection: 'ski goggles',
+  high_spf_skin_protection: 'sunscreen',
+  sleeping_bag: 'sleeping bag',
+  laptop: 'laptop',
+  laptop_carry: 'laptop bag',
+  power_adapter: 'plug adapter',
+  device_charging: 'phone charger',
+  call_grade_connectivity: 'wifi good enough for video calls',
+  desk_workspace: 'desk to work at',
+  travel_documents: 'documents pouch',
+};
+
+/** The plain name for a slot, lower case. Display only; the vocabulary is untouched. */
 export function displayLabel(slot: EquipmentSlot): string {
-  const l = SLOT_DEFS[slot].label;
-  return l.charAt(0).toUpperCase() + l.slice(1);
+  return PLAIN_LABEL[slot] ?? SLOT_DEFS[slot].label;
 }
 
 /** A slot the trip is missing, either outright (gap) or in quantity (short). */
@@ -205,6 +232,46 @@ export function summarizeCoverage(cov: Coverage): MissingItem[] {
     });
   }
   return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'gap' ? -1 : 1) || b.days - a.days || a.display.localeCompare(b.display));
+}
+
+/** One sentence of the headline: gaps that fall on exactly the same legs. */
+export interface MissingGroup {
+  legs: { leg_id: string; label: string }[];
+  /** True when the group's legs are every leg of the trip. */
+  whole_trip: boolean;
+  items: { slot: EquipmentSlot; display: string; days: number }[];
+}
+
+/**
+ * The gaps from summarizeCoverage, grouped by the set of legs they fall on, so
+ * the page can say "Missing on UCPA Val Thorens, ...: ski goggles (17 days)".
+ * Groups are ordered by their largest day count; items keep summarize order.
+ * Shortfalls are not here: they are owned, just too few, and are listed apart.
+ */
+export function groupMissing(items: MissingItem[], cov: Coverage): MissingGroup[] {
+  const groups = new Map<string, MissingGroup>();
+  for (const m of items.filter((x) => x.kind === 'gap')) {
+    const sig = m.legs.map((l) => l.leg_id).join('|');
+    let g = groups.get(sig);
+    if (!g) {
+      g = { legs: m.legs.map((l) => ({ leg_id: l.leg_id, label: l.label })), whole_trip: m.legs.length === cov.legs.length, items: [] };
+      groups.set(sig, g);
+    }
+    g.items.push({ slot: m.slot, display: m.display, days: m.days });
+  }
+  return [...groups.values()].sort((a, b) => Math.max(...b.items.map((i) => i.days)) - Math.max(...a.items.map((i) => i.days)));
+}
+
+/** "Missing on A, B and C: x (20 days), y (17 days)." */
+export function missingSentence(g: MissingGroup): string {
+  const where = g.whole_trip ? 'across the whole trip' : `on ${joinAnd(g.legs.map((l) => l.label))}`;
+  return `Missing ${where}: ${g.items.map((i) => `${i.display} (${i.days} ${i.days === 1 ? 'day' : 'days'})`).join(', ')}.`;
+}
+
+function joinAnd(xs: string[]): string {
+  // "Annecy, 12-18 Dec" carries its own comma; separate with semicolons then.
+  const sep = xs.some((x) => x.includes(',')) ? '; ' : ', ';
+  return xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(sep)} and ${xs.at(-1)}`;
 }
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

@@ -6,11 +6,13 @@
 
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeCoverage, displayLabel, summarizeCoverage } from '../src/data/coverage.js';
+import {
+  computeCoverage, displayLabel, groupMissing, missingSentence, summarizeCoverage, type Coverage, type MissingItem,
+} from '../src/data/coverage.js';
 import { openTrip } from '../src/data/trips.js';
 import { getCoverage } from '../src/mcp/tools-trip.js';
 import { REPO_ROOT } from '../src/mcp/context.js';
-import { EQUIPMENT_SLOTS, SLOT_DEFS } from '../src/types.js';
+import { EQUIPMENT_SLOTS, SLOT_DEFS, type EquipmentSlot } from '../src/types.js';
 
 const cov = computeCoverage(openTrip('trip-learn-french-and-ski'));
 const summary = summarizeCoverage(cov);
@@ -44,13 +46,80 @@ describe('what the trip is missing', () => {
   });
 });
 
+describe('the headline numbers, from the stored plan', () => {
+  const day = (slot: string) => summary.find((m) => m.slot === slot);
+
+  it('counts the ski-leg gaps from the grid: gloves 20, goggles 17, warm socks 25', () => {
+    expect(day('insulated_waterproof_gloves')).toMatchObject({ kind: 'gap', days: 20 });
+    expect(day('snow_eye_protection')).toMatchObject({ kind: 'gap', display: 'ski goggles', days: 17 });
+    expect(day('warm_socks')).toMatchObject({ kind: 'gap', days: 25 });
+    expect(day('snow_eye_protection')!.legs.map((l) => [l.label, l.days])).toEqual([
+      ['UCPA Val Thorens', 6], ['UCPA Tignes Val Claret', 6], ['UCPA Chamonix', 5],
+    ]);
+  });
+
+  it('groups gaps by the legs they fall on and says so in one sentence per group', () => {
+    const groups = groupMissing(summary, cov);
+    const ski = groups.find((g) => g.items.some((i) => i.slot === 'snow_eye_protection'))!;
+    expect(missingSentence(ski)).toBe(
+      'Missing on UCPA Val Thorens, UCPA Tignes Val Claret and UCPA Chamonix: insulated waterproof gloves (20 days), ski goggles (17 days).',
+    );
+    const whole = groups.find((g) => g.whole_trip)!;
+    expect(missingSentence(whole)).toBe('Missing across the whole trip: plug adapter (25 days), warm socks (25 days).');
+    // Every gap appears in exactly one group, with the same day count.
+    const grouped = groups.flatMap((g) => g.items);
+    const gaps = summary.filter((m) => m.kind === 'gap');
+    expect(grouped.map((i) => [i.slot, i.days]).sort()).toEqual(gaps.map((m) => [m.slot, m.days]).sort());
+  });
+
+  it('separates leg names with semicolons when a name has its own comma', () => {
+    const work = groupMissing(summary, cov).find((g) => g.items.some((i) => i.slot === 'desk_workspace'))!;
+    expect(missingSentence(work)).toBe(
+      'Missing on Chamonix; Annecy, 12-18 Dec and Annecy, 19-26 Dec: desk to work at (11 days), wifi good enough for video calls (11 days).',
+    );
+  });
+});
+
+describe('groupMissing on hand-built coverage', () => {
+  const legs = [
+    { leg_id: 'A', label: 'Alpha', first_date: '2026-01-01', last_date: '2026-01-02', days: 2 },
+    { leg_id: 'B', label: 'Beta', first_date: '2026-01-03', last_date: '2026-01-03', days: 1 },
+  ];
+  const mk = (slot: EquipmentSlot, kind: 'gap' | 'short', byLeg: [string, number][]): MissingItem => ({
+    slot, display: displayLabel(slot), kind, recommendation: null, sourcing_window: null, shortfall: 1, required: 2,
+    legs: byLeg.map(([leg_id, days]) => ({ leg_id, label: legs.find((l) => l.leg_id === leg_id)!.label, days })),
+    days: byLeg.reduce((n, [, d]) => n + d, 0),
+  });
+  const fake = { legs } as unknown as Coverage;
+
+  it('leaves shortfalls out, marks whole-trip groups, and orders by most days', () => {
+    const groups = groupMissing([
+      mk('warm_hat', 'gap', [['A', 2]]),
+      mk('sunglasses', 'gap', [['A', 2], ['B', 1]]),
+      mk('underwear', 'short', [['A', 2], ['B', 1]]),
+      mk('snow_eye_protection', 'gap', [['A', 1]]),
+    ], fake);
+    expect(groups.map(missingSentence)).toEqual([
+      'Missing across the whole trip: sunglasses (3 days).',
+      'Missing on Alpha: warm hat (2 days), ski goggles (1 day).',
+    ]);
+  });
+});
+
 describe('labels', () => {
-  it('shows SLOT_DEFS\' label with a capital, and keeps the vocabulary name beside it', () => {
+  it('shows a plain display name, and keeps the vocabulary name and functional label beside it', () => {
     for (const s of cov.slots) {
       expect((EQUIPMENT_SLOTS as readonly string[]).includes(s.slot)).toBe(true);
       expect(s.display).toBe(displayLabel(s.slot));
-      expect(s.display.toLowerCase()).toBe(SLOT_DEFS[s.slot].label.toLowerCase());
+      expect(s.label).toBe(SLOT_DEFS[s.slot].label);
     }
+    expect(displayLabel('snow_eye_protection')).toBe('ski goggles');
+    expect(SLOT_DEFS.snow_eye_protection.label).toBe('eye protection rated for snow glare');
+  });
+
+  it('gives every slot in the vocabulary a distinct display name', () => {
+    const names = EQUIPMENT_SLOTS.map((s) => displayLabel(s));
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it('gives every leg a distinct header, adding dates where two share a place', () => {

@@ -83,17 +83,20 @@ export function CoverageGrid({ coverage, missingSlots }: { coverage: Coverage; m
           </tbody>
         </table>
       </div>
-      {picked && <CellDetail cell={picked} display={coverage.slots.find((s) => s.slot === picked.slot)?.display ?? picked.slot} leg={legLabel(picked.leg_id)} />}
+      {picked && (() => {
+        const s = coverage.slots.find((x) => x.slot === picked.slot);
+        return <CellDetail cell={picked} display={s?.display ?? picked.slot} label={s?.label ?? picked.slot} leg={legLabel(picked.leg_id)} />;
+      })()}
     </>
   );
 }
 
-function CellDetail({ cell, display, leg }: { cell: CoverageCell; display: string; leg: string }) {
+function CellDetail({ cell, display, label, leg }: { cell: CoverageCell; display: string; label: string; leg: string }) {
   const short = cell.status === 'matched' && (cell.shortfall ?? 0) > 0;
   return (
     <section className="cov-detail" aria-live="polite">
       <h2>{display}, {cell.date}</h2>
-      <p className="hint">{leg} ({cell.leg_id}, {cell.day_id}) &middot; vocabulary name <code>{cell.slot}</code></p>
+      <p className="hint">{leg} ({cell.leg_id}, {cell.day_id}) &middot; vocabulary name <code>{cell.slot}</code> ({label})</p>
       <p><strong>{STATUS_TEXT[cell.status]}</strong>{cell.necessity && <> &middot; {cell.necessity}</>}</p>
       {short && (
         <p className="detail-flag">

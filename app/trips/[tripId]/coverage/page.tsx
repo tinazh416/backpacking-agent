@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { computeCoverage, summarizeCoverage, type Coverage, type MissingItem } from '../../../../src/data/coverage.js';
+import { computeCoverage, groupMissing, missingSentence, summarizeCoverage, type Coverage, type MissingItem } from '../../../../src/data/coverage.js';
 import { openTripForPage } from '../../../../src/web/data-pages.js';
 import { CoverageGrid } from './coverage-grid.js';
 
@@ -61,9 +61,17 @@ function MissingSummary({ items, coverage }: { items: MissingItem[]; coverage: C
   if (items.length === 0) {
     return <section className="cov-summary"><h2>Nothing is missing</h2><p>Every need on every day is answered by something owned or provided on site.</p></section>;
   }
+  const groups = groupMissing(items, coverage);
   return (
     <section className="cov-summary">
       <h2>What this trip is missing</h2>
+      {groups.map((g) => <p key={g.legs.map((l) => l.leg_id).join('|')} className="cov-headline">{missingSentence(g)}</p>)}
+      {short.length > 0 && (
+        <p className="cov-headline">
+          Too few for the trip: {short.map((m) => `${m.display} (${m.shortfall ?? '?'} short of ${m.required ?? '?'})`).join(', ')}.
+        </p>
+      )}
+      <p className="hint">Day counts are the days the need falls on. Details per item, with sourcing advice:</p>
       {gaps.length > 0 && (
         <>
           <h3>Nothing you own covers these ({gaps.length})</h3>
@@ -76,7 +84,7 @@ function MissingSummary({ items, coverage }: { items: MissingItem[]; coverage: C
           <ul>{short.map((m) => <MissingLine key={m.slot} m={m} coverage={coverage} />)}</ul>
         </>
       )}
-      <p className="hint">Days count the days each need falls on, by leg. Click a name to find its row below.</p>
+      <p className="hint">Days are split by leg. Click a name to find its row below.</p>
     </section>
   );
 }

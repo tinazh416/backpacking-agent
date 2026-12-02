@@ -193,7 +193,7 @@ export async function computeReadiness(trip: TripView, conn: DuckDBConnection | 
 
   // --- confidence -------------------------------------------------------------
   for (const it of [...buy, ...short]) {
-    if (it.low_confidence) confidence.push(`${it.display}: ${it.confidence_note}.`);
+    if (it.low_confidence) confidence.push(`${it.display.charAt(0).toUpperCase()}${it.display.slice(1)}: ${it.confidence_note}.`);
   }
   for (const l of trip.legs) {
     for (const r of legResearch(trip, l.leg_id, SNOW_TOPIC).filter((x) => x.written_by === SNOW_WRITER)) {

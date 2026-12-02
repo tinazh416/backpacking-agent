@@ -444,6 +444,7 @@ table.cov tbody th { font-size: 0.8rem; }
 .cov-summary ul { margin: 0; padding-left: 1.1rem; }
 .cov-summary li { margin: 0.15rem 0; }
 .cov-summary a { color: inherit; }
+.cov-summary .cov-headline { margin: 0.3rem 0; font-size: 1rem; }
 tr:target th { background: var(--panel); }
 .detail-flag { border-left: 3px solid var(--bad); padding-left: 0.5rem; }
 
