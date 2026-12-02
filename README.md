@@ -1069,10 +1069,16 @@ prompt from the prompt menu.
 ready, 9 things to get and 5 to top up.
 
 - **Buy before you go:** insulated waterproof gloves.
-- **Buy there, best in Chamonix:** a power adapter, warm socks, snow-glare
-  eye protection, a laptop carry and a towel.
-- **The ski gear is provided on site.** No skis or boots appear, because
-  netting removed them before the needs were worked out.
+- **Buy there, best in Chamonix:** a plug adapter, warm socks, ski goggles,
+  a laptop bag and a quick-dry towel.
+- **Decide:** a desk to work at, wifi good enough for video calls, and
+  swimwear. L4 put these outside buy/rent, so the panel says so rather
+  than inventing a shop.
+- **Top up:** one more of underwear, thermal leggings, thermal top, top for
+  video calls and evening layer.
+- **The ski gear is provided on site:** skis, ski boots, ski poles, lift
+  pass, ski helmet, meals. None of it appears as a gap, because netting
+  removed it before the needs were worked out.
 
 It should also say how sure it is:
 
