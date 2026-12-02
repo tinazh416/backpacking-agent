@@ -58,7 +58,7 @@ Attribution required (CC BY 4.0): credit Ulrik Thyge Pedersen and link the URL a
 | URL | https://registry.opendata.aws/terrain-tiles/ (public bucket `s3://elevation-tiles-prod`, no key) |
 | Format | Terrarium PNG, zoom 12, Web Mercator; https://github.com/tilezen/joerd/blob/master/docs/formats.md |
 | License | Composite of open sources; attribution required. In the Alps the source is EU-DEM. |
-| Downloaded | 2026-12-02 (UTC), by `npm run terrain:fetch trip-learn-french-and-ski` |
+| Downloaded | 2026-12-02 (UTC), by `npm run terrain:fetch trip-learn-french-and-ski`, from `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/<x>/<y>.png`. The script now downloads with curl; these 12 tiles were fetched before that change, and a curl re-download of `12/2122/1467` on 2026-12-01 (local) matched the stored sha256. |
 | Stored in | `data/raw/terrain/terrarium/12/<x>/<y>.png` (gitignored); per-tile URL, sha256, size and time in `data/raw/terrain/manifest.json` |
 | Card | `data/cards/aws-terrain-tiles.md` (full hashes) |
 

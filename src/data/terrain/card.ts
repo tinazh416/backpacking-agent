@@ -23,7 +23,7 @@ export function renderTerrainCard(
     '| | |',
     '|---|---|',
     '| URL | https://registry.opendata.aws/terrain-tiles/ (bucket `s3://elevation-tiles-prod`, format docs https://github.com/tilezen/joerd/blob/master/docs/formats.md) |',
-    '| Producer | Tilezen / Mapzen, hosted by AWS Open Data; no key |',
+    '| Producer | Tilezen / Mapzen, hosted by AWS Open Data; no key; downloaded with curl from `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/<z>/<x>/<y>.png` |',
     '| License | Composite of open sources, attribution required (below). In the Alps the source is EU-DEM. |',
     `| Downloaded | ${dates.join(', ') || '-'} |`,
     '| Format | Terrarium PNG, 256 x 256, Web Mercator, zoom 12 (about 27 m per pixel at 45 degrees N) |',

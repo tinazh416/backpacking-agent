@@ -17,8 +17,10 @@ Tiles:
   - a pin at dim_resort's coordinates, labelled as exactly that.
   - one headline: what the trip has nothing for on its snow days.
 
-A leg without terrain (no resort, or no tiles) gets the old schematic band and
-a label saying the terrain is missing and why. Nothing is faked.
+A leg without terrain (no resort, or no tiles) keeps the old schematic in its
+own place beside the others: the band between dim_resort's lowest and highest
+lift points when there is a resort, and always a label saying the terrain is
+missing and why. Nothing is faked.
 """
 
 import json
@@ -33,6 +35,8 @@ IN_JSON, OUT_PNG, OUT_BLEND = args[0], args[1], args[2]
 data = json.load(open(IN_JSON))
 
 SPACING = 13.0    # km between resort centres
+SCHEMATIC_GAP = 10.5      # km from the last terrain centre to the first schematic
+SCHEMATIC_SPACING = 7.5   # km between schematics
 labels = []       # billboarded to the camera at the end
 captions = []     # per-resort notes, drawn fixed to the camera where they stay readable
 
@@ -174,16 +178,23 @@ for i, leg in enumerate(shown):
     captions.append("%s: %s." % (r["resort_name"], "; ".join(notes)))
     text(r["resort_name"], (ox, 0, top + 1.2), 0.62)
 
-if shown:
-    for leg in missing:
-        captions.append("%s: no terrain drawn (%s)." % (leg["leg_id"], data["terrain"][leg["leg_id"]]["reason"]))
-else:
-    # No terrain at all: the old schematic, saying why. Never a fake surface.
-    for j, leg in enumerate(missing):
-        schematic(leg, j * SPACING, exag, data["terrain"][leg["leg_id"]]["reason"])
+# A leg without terrain keeps the schematic, in its own place after the real
+# ones, saying why. Never a fake surface. The schematic is 6 km wide, not 10,
+# so it sits closer than a terrain block would.
+last = (len(shown) - 1) * SPACING if shown else None
+for leg in missing:
+    reason = data["terrain"][leg["leg_id"]]["reason"]
+    last = 0.0 if last is None else last + (SCHEMATIC_GAP if leg is missing[0] and shown else SCHEMATIC_SPACING)
+    schematic(leg, last, exag, reason)
+    r = leg.get("resort")
+    if r and r.get("lowest_point_m") is not None:
+        peak = max(peak, r["highest_point_m"] / 1000.0 * exag)
+        captions.append("%s: schematic band between the lowest and highest lift point only, no terrain drawn (%s)." % (leg["leg_id"], reason))
+    else:
+        captions.append("%s: nothing drawn but its label, no terrain and no lift elevations (%s)." % (leg["leg_id"], reason))
 
 # Camera: perspective, three-quarter view from the south-east, looking at the middle.
-span = max(0, len(shown or missing) - 1) * SPACING
+span = last or 0.0
 target = link(bpy.data.objects.new("target", None))
 target.location = (span / 2, 1.0, peak * 0.42)
 cam = link(bpy.data.objects.new("camera", bpy.data.cameras.new("camera")))
